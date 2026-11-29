@@ -80,3 +80,21 @@
 .ykpron-panel .ykpron-panel-item span { color: #aaa; font-size: 12px; }
 .ykpron-panel-foot { display: flex; align-items: center; gap: 6px; margin-top: 10px; }
 .ykpron-panel-foot span { flex: 1; color: #888; font-size: 11px; }
+
+/* 유튜브 자막(CC) 버튼 옆 '노래 발음·가사 자막' 버튼 */
+.ykpron-cc { position: relative; display: inline-flex !important; align-items: center; justify-content: center; vertical-align: top; }
+.ykpron-cc .ykpron-cc-icon {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 22px; height: 18px; padding: 0 3px; border: 2px solid #fff; border-radius: 3px;
+  font: 700 12px/1 "Noto Sans KR", "Malgun Gothic", sans-serif; color: #fff; box-sizing: border-box;
+}
+.ykpron-cc[aria-pressed="true"]::after {
+  content: ""; position: absolute; left: 50%; bottom: 22%; width: 22px; height: 3px;
+  margin-left: -11px; border-radius: 3px; background: #ffe066;
+}
+.ykpron-cc[aria-pressed="false"] .ykpron-cc-icon { opacity: 0.85; }
+.ykpron-menuitem-icon { font: 700 14px "Noto Sans KR", "Malgun Gothic", sans-serif; text-align: center; color: #fff; }
+.ykpron-panel-title { font-weight: 700; font-size: 14px; margin-bottom: 6px; color: #fff; }
+.ykpron-panel-row { display: flex; align-items: center; justify-content: space-between; margin: 4px 0; cursor: pointer; }
+.ykpron-panel-sync { display: flex; align-items: center; gap: 4px; margin: 8px 0; }
+.ykpron-panel-sync span { flex: 1; color: #ccc; font-size: 12px; }

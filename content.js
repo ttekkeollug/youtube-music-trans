@@ -6,6 +6,7 @@
   const DEFAULTS = {
     enabled: true, showPron: true, showTrans: false, lyricsMode: true, showOrig: true,
     origFallback: true, noCapMode: true, noCapAsr: true, scale: 0.85, color: '#ffe066',
+    subsOn: true, // 플레이어의 '노래 발음·가사 자막' 버튼 상태 (유튜브 자막 버튼과 별개)
   };
   const settings = { ...DEFAULTS };
   const RE_HANGUL = /[가-힣]/;
@@ -591,19 +592,89 @@
     });
   }
 
+  function saveSetting(key, value) {
+    settings[key] = value;
+    try { chrome.storage.sync.set({ [key]: value }); } catch (e) { /* 무시 */ }
+    lastRender = '';
+    schedule();
+  }
+
+  // 유튜브 자막(CC) 버튼 바로 옆에 '노래 발음·가사 자막' 전용 버튼
   function ensureButton(p) {
-    const right = p.querySelector('.ytp-right-controls');
-    if (!right || right.querySelector('.ykpron-btn')) return;
-    const b = document.createElement('button');
-    b.className = 'ytp-button ykpron-btn';
-    b.title = '가사 찾기 (유튜브 노래방)';
-    b.setAttribute('aria-label', '가사 찾기');
-    b.textContent = '가';
-    b.addEventListener('click', (e) => {
-      e.stopPropagation();
-      togglePanel(p);
-    });
-    right.insertBefore(b, right.firstChild);
+    const old = p.querySelector('.ykpron-btn'); // 이전 버전의 '가' 버튼 정리
+    if (old) old.remove();
+    let b = p.querySelector('.ykpron-cc');
+    if (!b) {
+      const cc = p.querySelector('.ytp-subtitles-button');
+      const right = p.querySelector('.ytp-right-controls');
+      const parent = cc ? cc.parentNode : right;
+      if (!parent) return;
+      b = document.createElement('button');
+      b.className = 'ytp-button ykpron-cc';
+      const icon = document.createElement('span');
+      icon.className = 'ykpron-cc-icon';
+      icon.textContent = '가';
+      b.appendChild(icon);
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        saveSetting('subsOn', !settings.subsOn);
+        showToast(p, settings.subsOn ? '노래 발음·가사 자막 켜짐' : '노래 발음·가사 자막 꺼짐');
+      });
+      if (cc && cc.nextSibling) parent.insertBefore(b, cc.nextSibling);
+      else if (cc) parent.appendChild(b);
+      else parent.insertBefore(b, parent.firstChild);
+    }
+    const on = !!settings.subsOn;
+    if (b.getAttribute('aria-pressed') !== String(on)) {
+      b.setAttribute('aria-pressed', String(on));
+      b.title = `노래 발음·가사 자막 ${on ? '끄기' : '켜기'} (유튜브 노래방)`;
+      b.setAttribute('aria-label', '노래 발음·가사 자막');
+    }
+  }
+
+  // 영상 설정(톱니바퀴) 팝업에 '노래 발음·가사' 항목 추가 → 누르면 전용 설정창
+  function ensureSettingsItem(p) {
+    const menu = p.querySelector('.ytp-settings-menu');
+    if (!menu || menu.style.display === 'none' || !menu.offsetParent) return;
+    const panelMenu = menu.querySelector('.ytp-panel .ytp-panel-menu');
+    if (!panelMenu) return;
+    let item = panelMenu.querySelector('.ykpron-menuitem');
+    if (!item) {
+      // 자막 설정 화면(하위 메뉴)이 아니라 첫 화면에만 넣는다
+      const items = [...panelMenu.querySelectorAll('.ytp-menuitem')];
+      if (!items.length || panelMenu.closest('.ytp-panel').querySelector('.ytp-panel-header')) return;
+      item = document.createElement('div');
+      item.className = 'ytp-menuitem ykpron-menuitem';
+      item.setAttribute('role', 'menuitem');
+      item.setAttribute('aria-haspopup', 'true');
+      item.tabIndex = 0;
+      const icon = document.createElement('div');
+      icon.className = 'ytp-menuitem-icon ykpron-menuitem-icon';
+      icon.textContent = '가';
+      const label = document.createElement('div');
+      label.className = 'ytp-menuitem-label';
+      label.textContent = '노래 발음·가사';
+      const content = document.createElement('div');
+      content.className = 'ytp-menuitem-content';
+      item.append(icon, label, content);
+      item.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const gear = p.querySelector('.ytp-settings-button');
+        if (gear) gear.click(); // 유튜브 설정 팝업은 닫고
+        openPanel(p);
+      });
+      // '자막' 항목 바로 아래에 둔다
+      const sub = items.find((x) => /자막|subtitle|caption/i.test(x.textContent));
+      if (sub && sub.nextSibling) panelMenu.insertBefore(item, sub.nextSibling); else panelMenu.appendChild(item);
+      // 유튜브가 팝업 높이를 고정해 두므로 항목만큼 늘린다
+      const h = item.offsetHeight || 40;
+      for (const el of [menu, menu.querySelector('.ytp-panel'), panelMenu]) {
+        if (el && el.style.height) el.style.height = (parseFloat(el.style.height) + h) + 'px';
+      }
+    }
+    const txt = settings.subsOn ? '켜짐' : '꺼짐';
+    const c = item.querySelector('.ytp-menuitem-content');
+    if (c && c.textContent !== txt) c.textContent = txt;
   }
 
   function statusText() {
@@ -619,9 +690,49 @@
     return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
   }
 
+  function toggleRow(label, key) {
+    const row = document.createElement('label');
+    row.className = 'ykpron-panel-row';
+    const span = document.createElement('span');
+    span.textContent = label;
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.checked = !!settings[key];
+    box.addEventListener('change', () => saveSetting(key, box.checked));
+    row.append(span, box);
+    row._sync = () => { box.checked = !!settings[key]; };
+    return row;
+  }
+
+  function adjustOffset(p, d) {
+    vs.manualLoaded = true;
+    vs.manualOffset = d ? Math.round((vs.manualOffset + d) * 10) / 10 : 0;
+    try { chrome.storage.local.set({ ['off:' + vs.vid]: vs.manualOffset }); } catch (err) { /* 무시 */ }
+    const total = (vs.align.offset || 0) + vs.manualOffset;
+    showToast(p, `가사 싱크 ${vs.manualOffset >= 0 ? '+' : ''}${vs.manualOffset.toFixed(1)}초 (합계 ${total.toFixed(1)}초) · Alt+, / Alt+. / Alt+/`);
+    if (panel && panel._refresh) panel._refresh();
+    schedule();
+  }
+
   function buildPanel(p) {
     const el = document.createElement('div');
     el.className = 'ykpron-panel';
+    const title = document.createElement('div');
+    title.className = 'ykpron-panel-title';
+    title.textContent = '노래 발음·가사';
+    const rows = [toggleRow('노래 발음·가사 자막 표시', 'subsOn'), toggleRow('원문 가사도 함께', 'showOrig'), toggleRow('한국어 번역도 함께', 'showTrans')];
+    const sync = document.createElement('div');
+    sync.className = 'ykpron-panel-sync';
+    const syncLabel = document.createElement('span');
+    const mk = (text, d, tip) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = text;
+      b.title = tip;
+      b.addEventListener('click', () => adjustOffset(p, d));
+      return b;
+    };
+    sync.append(syncLabel, mk('−0.5초', -0.5, '가사를 빠르게 (Alt+.)'), mk('+0.5초', 0.5, '가사를 늦게 (Alt+,)'), mk('초기화', 0, '수동 조정 초기화 (Alt+/)'));
     const status = document.createElement('div');
     status.className = 'ykpron-panel-status';
     const form = document.createElement('form');
@@ -644,9 +755,9 @@
     close.type = 'button';
     close.textContent = '닫기';
     const hint = document.createElement('span');
-    hint.textContent = '싱크: Alt+, / Alt+.';
+    hint.textContent = '가사 직접 찾기: 노래 제목 검색 후 선택';
     foot.append(hint, clear, close);
-    el.append(status, form, list, foot);
+    el.append(title, ...rows, sync, status, form, list, foot);
 
     // 패널 안의 키 입력·클릭이 유튜브 단축키나 재생/일시정지로 넘어가지 않게
     for (const t of ['keydown', 'keyup', 'keypress']) el.addEventListener(t, (e) => e.stopPropagation());
@@ -700,10 +811,25 @@
       schedule();
     });
     close.addEventListener('click', () => { el.style.display = 'none'; });
-    el._refresh = () => { status.textContent = statusText(); };
+    el._refresh = () => {
+      status.textContent = statusText();
+      for (const r of rows) r._sync();
+      const total = (vs.align.offset || 0) + vs.manualOffset;
+      syncLabel.textContent = `싱크 ${vs.manualOffset >= 0 ? '+' : ''}${vs.manualOffset.toFixed(1)}초` + (vs.align.confident ? ` (자동 ${vs.align.offset.toFixed(1)}초 · 합계 ${total.toFixed(1)}초)` : '');
+    };
     el._search = runSearch;
     el._vid = '';
     return el;
+  }
+
+  function openPanel(p) {
+    if (!panel || panel.parentNode !== p) {
+      if (panel) panel.remove();
+      panel = buildPanel(p);
+      p.appendChild(panel);
+    }
+    if (panel.style.display === 'block') return;
+    togglePanel(p);
   }
 
   function togglePanel(p) {
@@ -715,6 +841,7 @@
     const open = panel.style.display !== 'block';
     panel.style.display = open ? 'block' : 'none';
     if (open) {
+      loadManualOffset();
       panel._refresh();
       if (panel._vid !== vs.vid) {
         panel._vid = vs.vid;
@@ -741,7 +868,7 @@
     const songish = i.category === 'Music' || /cover|커버|歌ってみた|노래방|live|라이브|불러/i.test(i.title || '');
     if (!songish) return;
     hintShownFor = vs.vid;
-    showToast(p, "가사를 자동으로 찾지 못했어요. 플레이어 오른쪽 아래 '가' 버튼으로 노래 제목을 검색해 보세요.", 4000);
+    showToast(p, "가사를 자동으로 찾지 못했어요. 설정(⚙) → '노래 발음·가사'에서 노래 제목을 검색해 보세요.", 4500);
   }
 
   // ── 메인 루프 ──
@@ -764,11 +891,13 @@
       vs = newVideoState(vid);
       if (panel) panel.style.display = 'none';
     }
+    ensureButton(p);
+    ensureSettingsItem(p);
     if (vid) {
       refreshInfo();
-      ensureButton(p);
       if (panel && panel.style.display === 'block') panel._refresh();
     }
+    if (!settings.subsOn) return hide(); // 노래 발음·가사 자막이 꺼져 있음 (유튜브 자막은 그대로)
     // 광고 중에는 광고 자막을 무시
     if (p.classList.contains('ad-showing') || p.classList.contains('ad-interrupting')) { attach(p, null); return hide(); }
 
@@ -804,12 +933,7 @@
     if (!p) return;
     e.preventDefault();
     e.stopPropagation();
-    vs.manualLoaded = true;
-    vs.manualOffset = d ? Math.round((vs.manualOffset + d) * 10) / 10 : 0;
-    try { chrome.storage.local.set({ ['off:' + vs.vid]: vs.manualOffset }); } catch (err) { /* 무시 */ }
-    const total = (vs.align.offset || 0) + vs.manualOffset;
-    showToast(p, `가사 싱크 ${vs.manualOffset >= 0 ? '+' : ''}${vs.manualOffset.toFixed(1)}초 (합계 ${total.toFixed(1)}초) · Alt+, / Alt+. / Alt+/`);
-    schedule();
+    adjustOffset(p, d);
   }, true);
 
   setInterval(tick, 250);
