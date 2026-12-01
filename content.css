@@ -128,3 +128,7 @@
 .ykpron-result-msg { font-size: 15px; font-weight: 700; margin: 10px 14px 6px; }
 .ykpron-result-sub { font-size: 11px; opacity: .8; }
 @keyframes ykpron-pop { from { transform: scale(.4); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+.ykpron-mi-lock { display: none; font-size: 13px; }
+.ykpron-mi-locked .ykpron-mi-lock { display: inline; }
+.ykpron-mi-locked .ytp-menuitem-toggle-checkbox { display: none; }
+.ykpron-mi-locked .ytp-menuitem-label { opacity: .6; }

@@ -632,9 +632,58 @@
     }
   }
 
+  // 설정 팝업의 MR 모드 / 노래방 켜고 끄기 항목 (유튜브 기본 토글 모양)
+  function karaMenuItem(p, panelMenu, cls, iconText, labelText, isOn, toggle) {
+    let it = panelMenu.querySelector('.' + cls);
+    if (!it) {
+      it = document.createElement('div');
+      it.className = 'ytp-menuitem ' + cls;
+      it.setAttribute('role', 'menuitemcheckbox');
+      it.tabIndex = 0;
+      const icon = document.createElement('div');
+      icon.className = 'ytp-menuitem-icon ykpron-menuitem-icon';
+      icon.textContent = iconText;
+      const label = document.createElement('div');
+      label.className = 'ytp-menuitem-label';
+      label.textContent = labelText;
+      const content = document.createElement('div');
+      content.className = 'ytp-menuitem-content';
+      const tg = document.createElement('div');
+      tg.className = 'ytp-menuitem-toggle-checkbox';
+      const lock = document.createElement('span');
+      lock.className = 'ykpron-mi-lock';
+      lock.textContent = '🔒';
+      content.append(tg, lock);
+      it.append(icon, label, content);
+      it.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const st = Pass.cached();
+        if (st && !st.ok) { // 잠겨 있으면 설정창에서 구독할 채널을 보여 준다
+          const gear = p.querySelector('.ytp-settings-button');
+          if (gear) gear.click();
+          openPanel(p);
+          showToast(p, '🔒 스텔라이브 채널을 모두 구독하면 열리는 기능이에요.', 3000);
+          return;
+        }
+        const box = { checked: !isOn() };
+        it.setAttribute('aria-checked', String(box.checked));
+        await toggle(p, box.checked, box);
+        it.setAttribute('aria-checked', String(isOn()));
+        if (panel && panel._refresh) panel._refresh();
+      });
+    }
+    const st = Pass.cached();
+    const locked = !!(st && !st.ok);
+    it.classList.toggle('ykpron-mi-locked', locked);
+    const on = String(isOn());
+    if (it.getAttribute('aria-checked') !== on) it.setAttribute('aria-checked', on);
+    return it;
+  }
+
   // 영상 설정(톱니바퀴) 팝업에 '노래 발음·가사' 항목 추가 → 누르면 전용 설정창
   function ensureSettingsItem(p) {
     const menu = p.querySelector('.ytp-settings-menu');
+    if (menu && (menu.style.display === 'none' || !menu.offsetParent)) menu._ykpChecked = false;
     if (!menu || menu.style.display === 'none' || !menu.offsetParent) return;
     const panelMenu = menu.querySelector('.ytp-panel .ytp-panel-menu');
     if (!panelMenu) return;
@@ -664,11 +713,19 @@
         openPanel(p);
       });
     }
-    // '자막' 항목 바로 아래에 둔다 (유튜브가 메뉴를 다시 그리면 위치를 다시 맞춘다)
-    const items = [...panelMenu.querySelectorAll('.ytp-menuitem')].filter((x) => x !== item);
+    // '자막' 항목 바로 아래에 [노래 발음·가사] [MR 모드] [노래방] 순서로 둔다 (유튜브가 메뉴를 다시 그리면 다시 맞춘다)
+    const mr = karaMenuItem(p, panelMenu, 'ykpron-mi-mr', '🎧', 'MR 모드', () => Sing.isMR(), toggleMR);
+    const sc = karaMenuItem(p, panelMenu, 'ykpron-mi-sc', '🎤', '노래방 모드', () => Sing.isScoring(), toggleScore);
+    const ours = [item, mr, sc];
+    const items = [...panelMenu.querySelectorAll('.ytp-menuitem')].filter((x) => !ours.includes(x));
     const sub = items.find((x) => /자막|subtitle|caption/i.test(x.textContent));
-    if (sub) { if (sub.nextSibling !== item) panelMenu.insertBefore(item, sub.nextSibling); }
-    else if (item.parentNode !== panelMenu) panelMenu.appendChild(item);
+    let after = sub || null;
+    for (const el of ours) {
+      const next = after ? after.nextSibling : panelMenu.firstChild;
+      if (next !== el) panelMenu.insertBefore(el, next);
+      after = el;
+    }
+    if (!menu._ykpChecked) { menu._ykpChecked = true; unlocked(false).then(() => schedule()).catch(() => {}); } // 잠금 표시용
     // 유튜브가 팝업 높이를 고정해 두므로 항목이 잘리지 않게 늘린다
     const need = panelMenu.scrollHeight;
     const cur = parseFloat(panelMenu.style.height || '0');
@@ -849,7 +906,7 @@
       return row;
     };
     const mr = mk('MR 모드 (보컬 줄이기)', toggleMR, () => Sing.isMR());
-    const sc = mk('마이크 점수', toggleScore, () => Sing.isScoring());
+    const sc = mk('노래방 모드 (마이크 점수)', toggleScore, () => Sing.isScoring());
     const lock = document.createElement('div');
     lock.className = 'ykpron-panel-lock';
     box.append(head, mr, sc, lock);
