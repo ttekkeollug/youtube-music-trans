@@ -155,3 +155,5 @@
 .ykpron-result-btn:hover { background: rgba(255,255,255,.38); }
 .ykpron-result-btn.primary { background: #fff; color: #5b4bb8; }
 .ykpron-result-btn.primary:hover { background: #f1edff; }
+.ykpron-mopt-label { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ykpron-mbtn-in { width: calc(100% - 28px); margin: 8px 14px 4px; }

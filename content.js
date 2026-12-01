@@ -7,6 +7,7 @@
     enabled: true, showPron: true, showTrans: false, lyricsMode: true, showOrig: true,
     origFallback: true, noCapMode: true, noCapAsr: true, scale: 0.85, color: '#ffe066',
     subsOn: true, // 플레이어의 '노래 발음·가사 자막' 버튼 상태 (유튜브 자막 버튼과 별개)
+    micId: '', micLabel: '', // 노래방 모드에서 쓸 마이크 ('' = 기본 마이크)
     scorePause: 5, // 노래방 모드: 곡이 끝나면 다음 곡 전에 점수를 보여 주며 멈추는 시간(초). 0=멈추지 않음, -1=직접 넘길 때까지
   };
   const settings = { ...DEFAULTS };
@@ -831,17 +832,45 @@
     }, 3000);
   }
 
+  // 저장된 마이크를 지금 연결된 장치에서 찾는다 (장치 ID가 바뀌었으면 이름으로)
+  async function resolveMic() {
+    if (!settings.micId && !settings.micLabel) return '';
+    try {
+      const { mics } = await Sing.listMics();
+      const byId = mics.find((m) => m.id === settings.micId);
+      if (byId) return byId.id;
+      const byLabel = settings.micLabel && mics.find((m) => m.label === settings.micLabel);
+      if (byLabel) { saveSetting('micId', byLabel.id); return byLabel.id; }
+    } catch (e) { /* 무시 */ }
+    return settings.micId || '';
+  }
+  function shortMic(label) {
+    const t = String(label || '').replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)\s*$/i, '').trim(); // 끝의 (046d:0825) 같은 장치 번호는 뺀다
+    return t.length > 28 ? t.slice(0, 27) + '…' : t;
+  }
+
+  async function chooseMic(p, id, label) {
+    saveSetting('micId', id);
+    saveSetting('micLabel', label || '');
+    if (!Sing.isScoring()) { showToast(p, `노래방 마이크: ${id ? shortMic(label) : '기본 마이크'}`, 2200); return; }
+    const r = await Sing.switchMic(id);
+    if (!r.ok) { showToast(p, r.error, 4000); return; }
+    showToast(p, `🎤 마이크를 바꿨어요: ${r.mic && r.mic.label ? shortMic(r.mic.label) : '기본 마이크'}${r.mic && r.mic.fallback ? ' (선택한 마이크를 찾지 못해 기본 마이크)' : ''}`, 3000);
+  }
+
   async function toggleScore(p, on, box) {
     const v = p.querySelector('video');
     if (!v) return;
     if (on) {
       Sing.prime();
       if (!(await unlocked(false))) { box.checked = false; showToast(p, '🔒 스텔라이브 채널을 모두 구독하면 열리는 기능이에요.', 3000); return; }
-      const r = await Sing.startScore(v);
+      const r = await Sing.startScore(v, await resolveMic());
       if (!r.ok) { box.checked = false; showToast(p, r.error, 5000); return; }
+      if (r.mic && r.mic.fallback) showToast(p, '선택한 마이크를 찾지 못해 기본 마이크로 시작했어요.', 3500);
       scoreVid = vs.vid;
       hookEnd(v);
-      showToast(p, '🎤 마이크 점수 시작! 노래를 따라 불러 보세요 (이어폰 권장)', 3000);
+      const name = r.mic && r.mic.label ? shortMic(r.mic.label) : '기본 마이크';
+      showToast(p, `🎤 노래방 모드 시작! (마이크: ${name}) 이어폰을 쓰면 더 정확해요`, 3200);
     } else {
       showResult(p, Sing.stopScore());
     }
@@ -1083,8 +1112,9 @@
       item('mr', 'MR 모드', { toggle: kara(toggleMR, () => Sing.isMR()), isOn: () => Sing.isMR(), locked: isLocked }),
       item('mic', '노래방 모드', { toggle: kara(toggleScore, () => Sing.isScoring()), isOn: () => Sing.isScoring(), locked: isLocked }),
     );
+    const micItem = item('mic', '마이크 선택', { page: 'micsel' });
     const pauseItem = item('hourglass', '곡 끝 점수 확인', { page: 'pause' });
-    main.append(pauseItem);
+    main.append(micItem, pauseItem);
     const syncItem = item('sync', '가사 싱크', { page: 'sync' });
     const searchItem = item('search', '가사 찾기', { page: 'search' });
     const lockItem = item('lock', '노래방 잠금', { page: 'lock' });
@@ -1151,6 +1181,46 @@
       pauseBody.appendChild(o);
     }
 
+    // 마이크 선택 (연결된 마이크 목록)
+    const micBody = subPage('micsel', '마이크 선택');
+    micBody.classList.add('ykpron-mlist');
+    const micHint = el('div', 'ykpron-mhint ykpron-mhint-top', '노래방 모드에서 내 목소리를 받을 마이크를 골라요. 이어폰을 쓰면 원곡 소리가 마이크로 들어가지 않아 점수가 정확해져요.');
+    const micList = el('div', '');
+    const micPerm = el('button', 'ykpron-mbtn ykpron-mbtn-wide ykpron-mbtn-in', '마이크 권한 허용하고 이름 보기');
+    micPerm.type = 'button';
+    micBody.append(micHint, micList, micPerm);
+    async function renderMics() {
+      micList.textContent = '';
+      let info;
+      try { info = await Sing.listMics(); } catch (e) { info = { mics: [], needPermission: false }; }
+      const opts = [{ id: '', label: '기본 마이크 (시스템 설정)' }, ...info.mics.map((m, i) => ({ id: m.id, label: m.label || `마이크 ${i + 1}` }))];
+      const cur = settings.micId && info.mics.some((m) => m.id === settings.micId) ? settings.micId : '';
+      for (const m of opts) {
+        const o = el('div', 'ykpron-mopt');
+        o.tabIndex = 0;
+        const ck = el('span', 'ykpron-mopt-check');
+        ck.appendChild(svg('check', 20));
+        o.append(ck, el('span', 'ykpron-mopt-label', m.id ? shortMic(m.label) : m.label));
+        o.title = m.label;
+        o.classList.toggle('selected', m.id === cur);
+        o.addEventListener('click', async () => { await chooseMic(p, m.id, m.id ? m.label : ''); renderMics(); root._refresh(); });
+        micList.appendChild(o);
+      }
+      if (!info.mics.length) micList.appendChild(el('div', 'ykpron-mhint ykpron-mhint-top', '연결된 마이크를 찾지 못했어요. 마이크를 연결한 뒤 다시 열어 주세요.'));
+      micPerm.style.display = info.needPermission ? '' : 'none';
+      if (settings.micId && !info.mics.some((m) => m.id === settings.micId) && !info.needPermission) {
+        micList.appendChild(el('div', 'ykpron-mhint ykpron-mhint-top', `저장된 마이크(${shortMic(settings.micLabel) || '알 수 없음'})가 연결되어 있지 않아 기본 마이크를 써요.`));
+      }
+    }
+    micPerm.addEventListener('click', async () => {
+      micPerm.disabled = true;
+      const r = await Sing.askMicPermission();
+      micPerm.disabled = false;
+      if (!r.ok) showToast(p, r.error, 4000);
+      renderMics();
+    });
+    try { navigator.mediaDevices.addEventListener('devicechange', () => { if (current === 'micsel') renderMics(); root._refresh(); }); } catch (e) { /* 무시 */ }
+
     // 잠금
     const lockBody = subPage('lock', '노래방 잠금');
     const lockMsg = el('div', 'ykpron-mtext');
@@ -1171,6 +1241,7 @@
       }
       if (name === 'search') setTimeout(() => { try { input.focus(); } catch (e) { /* 무시 */ } }, 0);
       if (name === 'lock') unlocked(false).catch(() => {});
+      if (name === 'micsel') renderMics();
       root._refresh();
       place();
     }
@@ -1257,6 +1328,8 @@
       const m = `${vs.manualOffset >= 0 ? '+' : ''}${vs.manualOffset.toFixed(1)}초`;
       syncItem._val.textContent = m;
       pauseItem._val.textContent = pauseLabel(settings.scorePause);
+      const ml = Sing.isScoring() && Sing.micInfo().label ? Sing.micInfo().label : (settings.micId ? settings.micLabel : '');
+      micItem._val.textContent = ml ? shortMic(ml).slice(0, 14) + (shortMic(ml).length > 14 ? '…' : '') : '기본';
       for (const o of pauseOpts) o.classList.toggle('selected', o._sec === settings.scorePause);
       syncLabel.textContent = `수동 조정 ${m}` + (vs.align.confident ? ` · 자동 ${vs.align.offset.toFixed(1)}초 · 합계 ${total.toFixed(1)}초` : '');
       const l = vs.lyr;
