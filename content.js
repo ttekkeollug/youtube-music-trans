@@ -7,6 +7,7 @@
     enabled: true, showPron: true, showTrans: false, lyricsMode: true, showOrig: true,
     origFallback: true, noCapMode: true, noCapAsr: true, scale: 0.85, color: '#ffe066',
     subsOn: true, // 플레이어의 '노래 발음·가사 자막' 버튼 상태 (유튜브 자막 버튼과 별개)
+    mrLevel: 'normal', // MR 강도: soft / normal / strong
     micId: '', micLabel: '', // 노래방 모드에서 쓸 마이크 ('' = 기본 마이크)
     scorePause: 5, // 노래방 모드: 곡이 끝나면 다음 곡 전에 점수를 보여 주며 멈추는 시간(초). 0=멈추지 않음, -1=직접 넘길 때까지
   };
@@ -41,6 +42,7 @@
     chrome.storage.sync.get(DEFAULTS, (s) => {
       if (chrome.runtime.lastError) return;
       Object.assign(settings, s);
+      if (globalThis.YKSing) globalThis.YKSing.setMRLevel(settings.mrLevel);
       lastRender = '';
       schedule();
     });
@@ -823,6 +825,7 @@
       Sing.prime(); // 클릭한 순간 오디오를 깨워 둔다 (확인이 끝난 뒤엔 사용자 동작으로 인정되지 않음)
       if (!(await unlocked(false))) { box.checked = false; showToast(p, '🔒 스텔라이브 채널을 모두 구독하면 열리는 기능이에요.', 3000); return; }
     }
+    Sing.setMRLevel(settings.mrLevel);
     const r = await Sing.setMR(v, on);
     if (!r.ok) { box.checked = false; showToast(p, 'MR 모드를 켜지 못했어요: ' + r.error, 4000); return; }
     showToast(p, on ? '🎧 MR 모드 켜짐 · 가운데 보컬을 줄였어요' : 'MR 모드 꺼짐', 2200);
@@ -1112,9 +1115,12 @@
       item('mr', 'MR 모드', { toggle: kara(toggleMR, () => Sing.isMR()), isOn: () => Sing.isMR(), locked: isLocked }),
       item('mic', '노래방 모드', { toggle: kara(toggleScore, () => Sing.isScoring()), isOn: () => Sing.isScoring(), locked: isLocked }),
     );
+    const MR_LEVELS = [['soft', '약하게', '악기 소리를 최대한 살려요'], ['normal', '보통', '보컬과 악기의 균형 (기본)'], ['strong', '강하게', '보컬을 더 많이 지워요 · 악기도 조금 작아져요']];
+    const mrLevelLabel = () => (MR_LEVELS.find((x) => x[0] === settings.mrLevel) || MR_LEVELS[1])[1];
+    const mrLevelItem = item('mr', 'MR 강도', { page: 'mrlevel' });
     const micItem = item('mic', '마이크 선택', { page: 'micsel' });
     const pauseItem = item('hourglass', '곡 끝 점수 확인', { page: 'pause' });
-    main.append(micItem, pauseItem);
+    main.append(mrLevelItem, micItem, pauseItem);
     const syncItem = item('sync', '가사 싱크', { page: 'sync' });
     const searchItem = item('search', '가사 찾기', { page: 'search' });
     const lockItem = item('lock', '노래방 잠금', { page: 'lock' });
@@ -1179,6 +1185,30 @@
       o._sec = sec;
       pauseOpts.push(o);
       pauseBody.appendChild(o);
+    }
+
+    // MR 강도
+    const mrBody = subPage('mrlevel', 'MR 강도');
+    mrBody.classList.add('ykpron-mlist');
+    mrBody.appendChild(el('div', 'ykpron-mhint ykpron-mhint-top', '가운데에 놓인 보컬을 주파수별로 골라 지워요. 보컬에 울림(리버브)이 많거나 좌우로 퍼진 곡은 완전히 지워지지 않아요.'));
+    const mrOpts = [];
+    for (const [key, label, desc] of MR_LEVELS) {
+      const o = el('div', 'ykpron-mopt ykpron-mopt-2');
+      o.tabIndex = 0;
+      const ck = el('span', 'ykpron-mopt-check');
+      ck.appendChild(svg('check', 20));
+      const txt = el('span', 'ykpron-mopt-label');
+      txt.append(el('span', '', label), el('small', '', desc));
+      o.append(ck, txt);
+      o.addEventListener('click', () => {
+        saveSetting('mrLevel', key);
+        Sing.setMRLevel(key);
+        if (Sing.isMR()) showToast(p, `MR 강도: ${label}`, 1800);
+        root._refresh(); go('main');
+      });
+      o._key = key;
+      mrOpts.push(o);
+      mrBody.appendChild(o);
     }
 
     // 마이크 선택 (연결된 마이크 목록)
@@ -1328,6 +1358,8 @@
       const m = `${vs.manualOffset >= 0 ? '+' : ''}${vs.manualOffset.toFixed(1)}초`;
       syncItem._val.textContent = m;
       pauseItem._val.textContent = pauseLabel(settings.scorePause);
+      mrLevelItem._val.textContent = mrLevelLabel();
+      for (const o of mrOpts) o.classList.toggle('selected', o._key === settings.mrLevel);
       const ml = Sing.isScoring() && Sing.micInfo().label ? Sing.micInfo().label : (settings.micId ? settings.micLabel : '');
       micItem._val.textContent = ml ? shortMic(ml).slice(0, 14) + (shortMic(ml).length > 14 ? '…' : '') : '기본';
       for (const o of pauseOpts) o.classList.toggle('selected', o._sec === settings.scorePause);
