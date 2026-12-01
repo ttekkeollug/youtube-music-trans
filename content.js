@@ -626,49 +626,34 @@
 
   // 유튜브 자막(CC) 버튼 바로 옆에 '노래 발음·가사 자막' 전용 버튼
   function ensureButton(p) {
-    const old = p.querySelector('.ykpron-btn'); // 이전 버전의 '가' 버튼 정리
-    if (old) old.remove();
-    let b = p.querySelector('.ykpron-cc');
-    if (!b) {
+    // 예전 버전의 '가' 버튼들은 정리 (자막 켜고 끄기는 로고 버튼 팝업의 첫 스위치로)
+    for (const old of p.querySelectorAll('.ykpron-btn, .ykpron-cc')) old.remove();
+    // 유튜브 자막(CC) 버튼 바로 옆: 자막 버튼 모양 + 별·궤도 로고 → 누르면 유튜브 설정 팝업 모양의 설정창
+    let gb = p.querySelector('.ykpron-gear');
+    if (!gb) {
       const cc = p.querySelector('.ytp-subtitles-button');
       const right = p.querySelector('.ytp-right-controls');
       const parent = cc ? cc.parentNode : right;
       if (!parent) return;
-      b = document.createElement('button');
-      b.className = 'ytp-button ykpron-cc';
-      const icon = document.createElement('span');
-      icon.className = 'ykpron-cc-icon';
-      icon.textContent = '가';
-      b.appendChild(icon);
-      b.addEventListener('click', (e) => {
-        e.stopPropagation();
-        saveSetting('subsOn', !settings.subsOn);
-        showToast(p, settings.subsOn ? '노래 발음·가사 자막 켜짐' : '노래 발음·가사 자막 꺼짐');
-      });
-      if (cc && cc.nextSibling) parent.insertBefore(b, cc.nextSibling);
-      else if (cc) parent.appendChild(b);
-      else parent.insertBefore(b, parent.firstChild);
-    }
-    // 그 옆에 전용 설정 버튼(톱니바퀴 + '가'): 누르면 유튜브 설정 팝업과 같은 모양의 설정창
-    let gb = p.querySelector('.ykpron-gear');
-    if (!gb && b.parentNode) {
       gb = document.createElement('button');
       gb.className = 'ytp-button ykpron-gear';
       gb.setAttribute('aria-haspopup', 'true');
       gb.setAttribute('aria-expanded', 'false');
       gb.setAttribute('aria-label', '노래 발음·가사 설정');
-      gb.title = '노래 발음·가사 설정 (스텔 커버곡 유튜브 노래방)';
       gb.appendChild(logoIcon());
       gb.addEventListener('click', (e) => { e.stopPropagation(); togglePanel(p); });
-      b.parentNode.insertBefore(gb, b.nextSibling);
+      if (cc && cc.nextSibling) parent.insertBefore(gb, cc.nextSibling);
+      else if (cc) parent.appendChild(gb);
+      else parent.insertBefore(gb, parent.firstChild);
     }
-    const on = !!settings.subsOn;
-    if (b.getAttribute('aria-pressed') !== String(on)) {
-      b.setAttribute('aria-pressed', String(on));
-      b.title = `노래 발음·가사 자막 ${on ? '끄기' : '켜기'} (스텔 커버곡 유튜브 노래방)`;
-      b.setAttribute('aria-label', '노래 발음·가사 자막');
+    // 발음 자막이 켜져 있으면 유튜브 자막 버튼처럼 밑줄 표시
+    const on = String(!!settings.subsOn);
+    if (gb.getAttribute('data-on') !== on) {
+      gb.setAttribute('data-on', on);
+      gb.title = `노래 발음·가사 설정 · 발음 자막 ${on === 'true' ? '켜짐' : '꺼짐'} (스텔 커버곡 유튜브 노래방)`;
     }
   }
+
 
   // 설정 팝업의 MR 모드 / 노래방 켜고 끄기 항목 (유튜브 기본 토글 모양)
   function karaMenuItem(p, panelMenu, cls, iconText, labelText, isOn, toggle) {

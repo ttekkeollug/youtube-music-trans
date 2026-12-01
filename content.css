@@ -48,18 +48,6 @@
   opacity: 0.9;
 }
 .ykpron-btn:hover { opacity: 1; color: #ffe066; }
-/* 유튜브 자막(CC) 버튼 옆 '노래 발음·가사 자막' 버튼 */
-.ykpron-cc { position: relative; display: inline-flex !important; align-items: center; justify-content: center; vertical-align: top; }
-.ykpron-cc .ykpron-cc-icon {
-  display: inline-flex; align-items: center; justify-content: center;
-  min-width: 22px; height: 18px; padding: 0 3px; border: 2px solid #fff; border-radius: 3px;
-  font: 700 12px/1 "Noto Sans KR", "Malgun Gothic", sans-serif; color: #fff; box-sizing: border-box;
-}
-.ykpron-cc[aria-pressed="true"]::after {
-  content: ""; position: absolute; left: 50%; bottom: 22%; width: 22px; height: 3px;
-  margin-left: -11px; border-radius: 3px; background: #ffe066;
-}
-.ykpron-cc[aria-pressed="false"] .ykpron-cc-icon { opacity: 0.85; }
 .ykpron-menuitem-icon { font: 700 14px "Noto Sans KR", "Malgun Gothic", sans-serif; text-align: center; color: #fff; }
 
 /* 노래방 기능 (MR 모드 · 마이크 점수) */
@@ -166,3 +154,8 @@
 .ykpron-mbox .ykpron-mbtns { flex-wrap: wrap; }
 .ykpron-mprog { height: 4px; border-radius: 2px; background: rgba(255,255,255,.2); overflow: hidden; margin-bottom: 6px; }
 .ykpron-mprog i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #9aa3ff, #f0b3dc); }
+
+.ykpron-gear[data-on="true"]::after {
+  content: ""; position: absolute; left: 50%; bottom: 22%; width: 22px; height: 3px;
+  margin-left: -11px; border-radius: 3px; background: linear-gradient(90deg, #9aa3ff, #f0b3dc);
+}
