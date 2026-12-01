@@ -627,7 +627,7 @@
     const on = !!settings.subsOn;
     if (b.getAttribute('aria-pressed') !== String(on)) {
       b.setAttribute('aria-pressed', String(on));
-      b.title = `노래 발음·가사 자막 ${on ? '끄기' : '켜기'} (유튜브 노래방)`;
+      b.title = `노래 발음·가사 자막 ${on ? '끄기' : '켜기'} (스텔 커버곡 유튜브 노래방)`;
       b.setAttribute('aria-label', '노래 발음·가사 자막');
     }
   }

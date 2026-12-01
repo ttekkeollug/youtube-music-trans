@@ -1,4 +1,4 @@
-# 유튜브 노래방 - 자막 한글 발음
+# 스텔 커버곡 유튜브 노래방
 
 유튜브 노래의 가사 발음을 한글로 보여 주는 크롬 확장 프로그램입니다. 자막을 켜면 자막 바로 아래에, 자막이 없거나 꺼져 있으면 화면 아래쪽에 지금 부르는 줄의 한글 발음(과 원문)이 나옵니다.
 
@@ -95,5 +95,5 @@
 - 발음은 규칙 기반이라 실제 노래 발음과 조금 다를 수 있습니다.
 - 영어 발음 데이터: CMU Pronouncing Dictionary (npm `cmu-pronouncing-dictionary`, ISC 라이선스 — `data/LICENSE-cmu-pronouncing-dictionary.txt`)
 
-## ☕ 개발자에게 커피 사주기
+## ☕ 개발자 커피랑 토큰 사주기
 마음에 드셨다면 [여기](https://chzzk.naver.com/live/61fd47147848ac0035788e31fe000090/chat?studio=true)에서 후원해 주세요. 큰 힘이 됩니다!
