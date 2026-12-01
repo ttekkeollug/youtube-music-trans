@@ -166,3 +166,7 @@
 .ykpron-keyrow.capturing { background: rgba(160,138,232,.25); }
 .ykpron-keyrow.capturing .ykpron-kbd { border-color: #c9b8ff; animation: ykpron-blink 1s infinite; }
 @keyframes ykpron-blink { 50% { opacity: .5; } }
+/* 후원 링크 · 아래에 더 있음 표시 */
+.ykpron-mi-link { text-decoration: none; color: inherit; }
+.ykpron-mi-link .ykpron-mi-label { color: #ffe9b3; }
+.ykpron-menu.more-below { -webkit-mask-image: linear-gradient(#000 calc(100% - 36px), rgba(0,0,0,.25)); mask-image: linear-gradient(#000 calc(100% - 36px), rgba(0,0,0,.25)); }

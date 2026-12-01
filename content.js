@@ -1022,6 +1022,7 @@
     back: 'M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z',
     hourglass: 'M6 2v6h.01L6 8.01 10 12l-4 4 .01.01H6V22h12v-5.99h-.01L18 16l-4-4 4-3.99-.01-.01H18V2H6zm10 14.5V20H8v-3.5l4-4 4 4zm-4-5-4-4V4h8v3.5l-4 4z',
     check: 'M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z',
+    cafe: 'M20 3H4v10c0 2.21 1.79 4 4 4h6c2.21 0 4-1.79 4-4v-3h2c1.11 0 2-.89 2-2V5c0-1.11-.89-2-2-2zm0 5h-2V5h2v3zM4 19h16v2H4z',
     keyboard: 'M20 5H4c-1.1 0-1.99.9-1.99 2L2 17c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm-9 3h2v2h-2V8zm0 3h2v2h-2v-2zM8 8h2v2H8V8zm0 3h2v2H8v-2zm-1 2H5v-2h2v2zm0-3H5V8h2v2zm9 7H8v-2h8v2zm0-4h-2v-2h2v2zm0-3h-2V8h2v2zm3 3h-2v-2h2v2zm0-3h-2V8h2v2z',
   };
   function svg(name, size = 24) {
@@ -1135,7 +1136,13 @@
     const searchItem = item('search', '가사 찾기', { page: 'search' });
     const lockItem = item('lock', '노래방 잠금', { page: 'lock' });
     const keysItem = item('keyboard', '단축키', { page: 'keys' });
-    main.append(el('div', 'ykpron-mi-sep'), syncItem, searchItem, lockItem, keysItem);
+    // 개발자 후원 링크 (새 탭)
+    const coffee = el('a', 'ykpron-mi ykpron-mi-link');
+    coffee.href = 'https://chzzk.naver.com/live/61fd47147848ac0035788e31fe000090/chat?studio=true';
+    coffee.target = '_blank';
+    coffee.rel = 'noopener';
+    { const ic = el('div', 'ykpron-mi-icon'); ic.appendChild(svg('cafe')); coffee.append(ic, el('div', 'ykpron-mi-label', '개발자 커피랑 토큰 사주기'), el('div', 'ykpron-mi-content', '☕ ↗')); }
+    main.append(el('div', 'ykpron-mi-sep'), syncItem, searchItem, lockItem, el('div', 'ykpron-mi-sep'), keysItem, coffee);
     pages.main = main;
 
     // 하위 화면 공통: 머리글(뒤로)
@@ -1410,7 +1417,12 @@
       const bottom = bar ? Math.max(12, pr.bottom - bar.getBoundingClientRect().top + 12) : 60;
       root.style.bottom = bottom + 'px';
       root.style.maxHeight = Math.max(160, pr.height - bottom - 12) + 'px';
+      fade();
     }
+
+    // 아래에 항목이 더 있으면 아래쪽을 흐리게 (스크롤하면 더 있다는 표시)
+    function fade() { root.classList.toggle('more-below', root.scrollHeight - root.scrollTop - root.clientHeight > 8); }
+    root.addEventListener('scroll', fade, { passive: true });
 
     // 패널 안의 키 입력·클릭이 유튜브 단축키나 재생/일시정지로 넘어가지 않게
     for (const t of ['keydown', 'keyup', 'keypress']) root.addEventListener(t, (e) => e.stopPropagation());
@@ -1476,6 +1488,7 @@
         }
       }
       again.style.display = s && s.ok ? 'none' : '';
+      lockItem.style.display = s && s.ok ? 'none' : '';
       lockItem._val.textContent = !s ? '확인 중' : s.ok ? '해제됨' : !s.loggedIn ? '로그인 필요' : `${s.missing.length + s.unknown.length}개 남음`;
       for (const r of rows) r._sync();
     };
@@ -1487,7 +1500,7 @@
       syncHint.textContent = `단축키: ${comboLabel(keyOf('later'))} 늦게 · ${comboLabel(keyOf('earlier'))} 빠르게 · ${comboLabel(keyOf('reset'))} 초기화 (설정 → 단축키에서 바꿀 수 있어요)`;
       pauseItem._val.textContent = pauseLabel(settings.scorePause);
       for (const r of keyRows) if (!r.classList.contains('capturing')) r._val.textContent = comboLabel(keyOf(r._id));
-      keysItem._val.textContent = comboLabel(keyOf('panel')) !== '없음' ? comboLabel(keyOf('panel')) + ' 설정' : '';
+
       mrLevelItem._val.textContent = mrLevelLabel();
       for (const o of mmOpts) o.classList.toggle('selected', o._key === settings.mrMethod);
       if (AiMR) {
@@ -1578,7 +1591,7 @@
     const songish = i.category === 'Music' || /cover|커버|歌ってみた|노래방|live|라이브|불러/i.test(i.title || '');
     if (!songish) return;
     hintShownFor = vs.vid;
-    showToast(p, "가사를 자동으로 찾지 못했어요. 설정(⚙) → '노래 발음·가사'에서 노래 제목을 검색해 보세요.", 4500);
+    showToast(p, "가사를 자동으로 찾지 못했어요. 자막 버튼 옆 별 버튼 → '가사 찾기'에서 노래 제목을 검색해 보세요.", 4500);
   }
 
   // ── 메인 루프 ──
