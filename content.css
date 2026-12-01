@@ -98,3 +98,33 @@
 .ykpron-panel-row { display: flex; align-items: center; justify-content: space-between; margin: 4px 0; cursor: pointer; }
 .ykpron-panel-sync { display: flex; align-items: center; gap: 4px; margin: 8px 0; }
 .ykpron-panel-sync span { flex: 1; color: #ccc; font-size: 12px; }
+
+/* 노래방 기능 (MR 모드 · 마이크 점수) */
+.ykpron-panel-kara { margin: 8px 0; padding: 8px 10px; border-radius: 10px; background: linear-gradient(135deg, rgba(124,134,242,.22), rgba(226,160,207,.22)); border: 1px solid rgba(160,138,232,.45); }
+.ykpron-panel-kara-head { font-weight: 700; font-size: 12px; color: #e9e3ff; margin-bottom: 2px; }
+.ykpron-panel-kara.locked .ykpron-panel-row { opacity: .55; }
+.ykpron-panel-lock { font-size: 12px; color: #ddd; }
+.ykpron-panel-lock > div { margin-top: 4px; }
+.ykpron-panel-links { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
+.ykpron-panel-links a { color: #fff; background: rgba(160,138,232,.35); border-radius: 999px; padding: 2px 8px; text-decoration: none; font-size: 11px; }
+.ykpron-panel-links a:hover { background: rgba(160,138,232,.6); }
+.ykpron-panel-lock button { margin-top: 4px; }
+
+.ykpron-sing { position: absolute; top: 14px; right: 14px; z-index: 60; min-width: 120px; padding: 8px 12px; border-radius: 14px; pointer-events: none;
+  background: linear-gradient(135deg, rgba(124,134,242,.88), rgba(226,160,207,.88)); color: #fff; font-family: Roboto, 'Noto Sans KR', sans-serif;
+  box-shadow: 0 4px 16px rgba(58,47,122,.4); transition: transform .15s; }
+.ykpron-sing.good { transform: scale(1.06); box-shadow: 0 0 18px rgba(255,230,120,.8); }
+.ykpron-sing-score { font-size: 22px; font-weight: 800; }
+.ykpron-sing-notes { font-size: 12px; opacity: .9; margin: 2px 0 5px; }
+.ykpron-sing-bar { height: 5px; border-radius: 3px; background: rgba(255,255,255,.3); overflow: hidden; }
+.ykpron-sing-bar i { display: block; height: 100%; width: 0; background: #ffe27a; transition: width .1s; }
+
+.ykpron-result { position: absolute; inset: 0; margin: auto; width: 300px; height: 190px; z-index: 70; display: none; flex-direction: column; align-items: center; justify-content: center;
+  border-radius: 22px; cursor: pointer; text-align: center; color: #fff; font-family: Roboto, 'Noto Sans KR', sans-serif;
+  background: radial-gradient(circle at 30% 20%, rgba(255,255,255,.25), transparent 50%), linear-gradient(135deg, #7c86f2, #a08ae8 55%, #e2a0cf);
+  box-shadow: 0 10px 40px rgba(40,30,100,.55); animation: ykpron-pop .45s cubic-bezier(.2,1.4,.4,1); }
+.ykpron-result-score { font-size: 72px; font-weight: 900; line-height: 1; text-shadow: 0 3px 12px rgba(58,47,122,.5); }
+.ykpron-result-score span { font-size: 22px; margin-left: 4px; }
+.ykpron-result-msg { font-size: 15px; font-weight: 700; margin: 10px 14px 6px; }
+.ykpron-result-sub { font-size: 11px; opacity: .8; }
+@keyframes ykpron-pop { from { transform: scale(.4); opacity: 0; } to { transform: scale(1); opacity: 1; } }
