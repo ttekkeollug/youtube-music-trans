@@ -6,6 +6,13 @@
 
   const urls = new Map(); // videoId → 플레이어가 요청한 timedtext URL (pot 토큰 포함)
 
+  // AI MR·MR 파일용: 유튜브가 미리 받아 둔 오디오 조각을 기록 (lib/capture.js)
+  try {
+    if (globalThis.YKCapture) globalThis.YKCapture.install(() => {
+      try { const p = getPlayer(); const d = p && p.getVideoData && p.getVideoData(); return (d && d.video_id) || ''; } catch (e) { return ''; }
+    });
+  } catch (e) { /* 무시 */ }
+
   function post(msg) {
     window.postMessage({ source: 'ykp-main', ...msg }, location.origin);
   }
@@ -142,6 +149,11 @@
     if (e.source !== window || !e.data || e.data.source !== 'ykp-iso') return;
     const { id, type } = e.data;
     if (type === 'info') post({ type: 'reply', id, data: info() });
+    else if (type === 'audioRange') {
+      const r = globalThis.YKCapture ? globalThis.YKCapture.range(e.data.videoId, e.data.from, e.data.to) : null;
+      if (r) window.postMessage({ source: 'ykp-main', type: 'reply', id, data: { ...r, bytes: r.bytes.buffer } }, location.origin, [r.bytes.buffer]);
+      else post({ type: 'reply', id, data: null });
+    } else if (type === 'audioStatus') post({ type: 'reply', id, data: globalThis.YKCapture ? globalThis.YKCapture.status(e.data.videoId) : null });
     else if (type === 'next') next().then((d) => post({ type: 'reply', id, data: d }), () => post({ type: 'reply', id, data: null }));
     else if (type === 'prime') prime().then((u) => post({ type: 'reply', id, data: u }), () => post({ type: 'reply', id, data: null }));
   });

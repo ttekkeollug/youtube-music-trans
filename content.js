@@ -8,6 +8,8 @@
     origFallback: true, noCapMode: true, noCapAsr: true, scale: 0.85, color: '#ffe066',
     subsOn: true, // 플레이어의 '노래 발음·가사 자막' 버튼 상태 (유튜브 자막 버튼과 별개)
     mrLevel: 'normal', // MR 강도: soft / normal / strong
+    mrMethod: 'auto', // MR 방식: auto(AI 우선) / ai / dsp(주파수) / file(MR 파일)
+    aiConsent: false, // AI 모델(약 180MB) 내려받기에 동의했는지
     micId: '', micLabel: '', // 노래방 모드에서 쓸 마이크 ('' = 기본 마이크)
     scorePause: 5, // 노래방 모드: 곡이 끝나면 다음 곡 전에 점수를 보여 주며 멈추는 시간(초). 0=멈추지 않음, -1=직접 넘길 때까지
   };
@@ -43,6 +45,7 @@
       if (chrome.runtime.lastError) return;
       Object.assign(settings, s);
       if (globalThis.YKSing) globalThis.YKSing.setMRLevel(settings.mrLevel);
+      if (globalThis.YKAiMR) globalThis.YKAiMR.setMode(settings.mrMethod);
       lastRender = '';
       schedule();
     });
@@ -800,7 +803,22 @@
   }
 
   // ── 노래방 기능 (스텔라이브 구독자 전용): MR 모드 · 마이크 점수 ──
-  const Pass = globalThis.YKPass, Sing = globalThis.YKSing;
+  const Pass = globalThis.YKPass, Sing = globalThis.YKSing, AiMR = globalThis.YKAiMR;
+  const speedText = (x) => (x >= 1 ? `노래보다 ${x.toFixed(1)}배 빠름` : `노래 속도의 ${x.toFixed(1)}배 (느림)`);
+  const aiWanted = () => (settings.mrMethod === 'ai' || settings.mrMethod === 'auto') && settings.aiConsent;
+  if (AiMR) {
+    AiMR.setMode(settings.mrMethod);
+    let lastAi = '';
+    AiMR.onChange((st) => {
+      if (panel && panel.style.display === 'block' && panel._refresh) panel._refresh();
+      const p = findPlayer();
+      if (p && st.ai !== lastAi) {
+        if (st.ai === 'ready' && lastAi === 'loading') showToast(p, `🤖 AI MR 준비 완료 (${st.ep === 'webgpu' ? '그래픽카드' : 'CPU'}) · 앞부분부터 보컬을 분리해요`, 3200);
+        if (st.ai === 'error') showToast(p, 'AI MR을 시작하지 못했어요: ' + st.error, 5000);
+      }
+      lastAi = st.ai;
+    });
+  }
   let singBox = null, resultBox = null, resultTimer = 0, endedHooked = new WeakSet(), scoreVid = '';
 
   async function unlocked(force) {
@@ -810,7 +828,7 @@
     if (!s.ok && (Sing.isMR() || Sing.isScoring())) {
       const p = findPlayer();
       const v = p && p.querySelector('video');
-      if (v && Sing.isMR()) await Sing.setMR(v, false);
+      if (v && Sing.isMR()) { await Sing.setMR(v, false); if (AiMR) AiMR.setOn(false); }
       if (Sing.isScoring()) Sing.stopScore();
       if (p) showToast(p, '🔒 구독 조건이 바뀌어 MR·노래방 모드를 껐어요.', 3500);
     }
@@ -828,7 +846,11 @@
     Sing.setMRLevel(settings.mrLevel);
     const r = await Sing.setMR(v, on);
     if (!r.ok) { box.checked = false; showToast(p, 'MR 모드를 켜지 못했어요: ' + r.error, 4000); return; }
-    showToast(p, on ? '🎧 MR 모드 켜짐 · 가운데 보컬을 줄였어요' : 'MR 모드 꺼짐', 2200);
+    if (AiMR) { AiMR.setMode(settings.mrMethod); AiMR.setOn(on); if (on && aiWanted()) AiMR.initAI(); }
+    const how = !AiMR || settings.mrMethod === 'dsp' ? '가운데 보컬을 줄였어요'
+      : settings.mrMethod === 'file' ? (AiMR.state().file ? 'MR 파일로 반주를 들려줘요' : 'MR 파일을 불러오면 반주로 바뀌어요')
+      : settings.aiConsent ? 'AI가 앞부분부터 보컬을 분리해요' : '설정 → MR 방식에서 AI 모델을 받으면 보컬이 훨씬 잘 지워져요';
+    showToast(p, on ? `🎧 MR 모드 켜짐 · ${how}` : 'MR 모드 꺼짐', on ? 3200 : 2000);
     if (on) setTimeout(() => {
       const ratio = Sing.sideRatio();
       if (Sing.isMR() && ratio != null && ratio < 0.04) showToast(p, '이 영상은 모노 음원이라 MR 모드로 보컬을 지울 수 없어요.', 4500);
@@ -1117,10 +1139,11 @@
     );
     const MR_LEVELS = [['soft', '약하게', '악기 소리를 최대한 살려요'], ['normal', '보통', '보컬과 악기의 균형 (기본)'], ['strong', '강하게', '보컬을 더 많이 지워요 · 악기도 조금 작아져요']];
     const mrLevelLabel = () => (MR_LEVELS.find((x) => x[0] === settings.mrLevel) || MR_LEVELS[1])[1];
-    const mrLevelItem = item('mr', 'MR 강도', { page: 'mrlevel' });
+    const mrLevelItem = item('mr', 'MR 강도 (주파수)', { page: 'mrlevel' });
+    const mrMethodItem = item('mr', 'MR 방식', { page: 'mrmethod' });
     const micItem = item('mic', '마이크 선택', { page: 'micsel' });
     const pauseItem = item('hourglass', '곡 끝 점수 확인', { page: 'pause' });
-    main.append(mrLevelItem, micItem, pauseItem);
+    main.append(mrMethodItem, mrLevelItem, micItem, pauseItem);
     const syncItem = item('sync', '가사 싱크', { page: 'sync' });
     const searchItem = item('search', '가사 찾기', { page: 'search' });
     const lockItem = item('lock', '노래방 잠금', { page: 'lock' });
@@ -1210,6 +1233,77 @@
       mrOpts.push(o);
       mrBody.appendChild(o);
     }
+
+    // MR 방식: 자동(AI 우선) / AI / 주파수 / MR 파일
+    const METHODS = [
+      ['auto', '자동', 'AI가 준비되면 AI, 그래픽카드가 못 따라가면 MR 파일, 둘 다 없으면 주파수 처리'],
+      ['ai', 'AI 분리', 'AI가 보컬을 분리해 원곡에서 위상 반전으로 빼요 (그래픽카드 권장)'],
+      ['dsp', '주파수 처리', '가볍고 바로 동작 · 보컬이 일부 남아요'],
+      ['file', 'MR 파일', '가진 MR 파일을 원곡과 샘플 단위로 맞춰 재생해요'],
+    ];
+    const methodLabel = () => (METHODS.find((x) => x[0] === settings.mrMethod) || METHODS[0])[1];
+    const mmBody = subPage('mrmethod', 'MR 방식');
+    mmBody.classList.add('ykpron-mlist');
+    const mmOpts = [];
+    for (const [key, label, desc] of METHODS) {
+      const o = el('div', 'ykpron-mopt ykpron-mopt-2');
+      o.tabIndex = 0;
+      const ck = el('span', 'ykpron-mopt-check');
+      ck.appendChild(svg('check', 20));
+      const txt = el('span', 'ykpron-mopt-label');
+      txt.append(el('span', '', label), el('small', '', desc));
+      o.append(ck, txt);
+      o.addEventListener('click', () => {
+        saveSetting('mrMethod', key);
+        if (AiMR) { AiMR.setMode(key); if (Sing.isMR() && (key === 'ai' || key === 'auto') && settings.aiConsent) AiMR.initAI(); }
+        root._refresh();
+      });
+      o._key = key;
+      mmOpts.push(o);
+      mmBody.appendChild(o);
+    }
+    // AI 상태·모델 받기·속도 테스트
+    const aiBox = el('div', 'ykpron-mbox');
+    const aiText = el('div', 'ykpron-mtext');
+    const aiBar = el('div', 'ykpron-mprog'); aiBar.appendChild(el('i'));
+    const aiBtns = el('div', 'ykpron-mbtns');
+    const aiGet = el('button', 'ykpron-mbtn', 'AI 모델 받기 (약 180MB)'); aiGet.type = 'button';
+    const aiBench = el('button', 'ykpron-mbtn', 'AI 속도 테스트'); aiBench.type = 'button';
+    aiBtns.append(aiGet, aiBench);
+    aiBox.append(el('div', 'ykpron-msub', '🤖 AI 분리'), aiText, aiBar, aiBtns);
+    aiGet.addEventListener('click', () => { saveSetting('aiConsent', true); if (AiMR) AiMR.initAI(); root._refresh(); });
+    aiBench.addEventListener('click', async () => {
+      if (!AiMR) return;
+      saveSetting('aiConsent', true);
+      aiBench.disabled = true; aiBench.textContent = '측정 중…';
+      const r = await AiMR.bench().catch(() => null);
+      aiBench.disabled = false; aiBench.textContent = 'AI 속도 테스트';
+      if (r) showToast(p, `AI 속도: ${speedText(r.speed)} (${r.ep === 'webgpu' ? '그래픽카드' : 'CPU'})${r.speed < 1.1 ? ' · 따라가기 어려워요, MR 파일을 쓰면 정확해요' : ''}`, 5000);
+      root._refresh();
+    });
+    // MR 파일
+    const fileBox = el('div', 'ykpron-mbox');
+    const fileText = el('div', 'ykpron-mtext');
+    const fileBtns = el('div', 'ykpron-mbtns');
+    const fileInput = el('input'); fileInput.type = 'file'; fileInput.accept = 'audio/*,.wav,.flac,.mp3,.m4a,.ogg,.opus'; fileInput.style.display = 'none';
+    const filePick = el('button', 'ykpron-mbtn', 'MR 파일 불러오기'); filePick.type = 'button';
+    const fileClear = el('button', 'ykpron-mbtn', '지우기'); fileClear.type = 'button';
+    fileBtns.append(filePick, fileClear);
+    fileBox.append(el('div', 'ykpron-msub', '🎼 MR 파일 (위상 반전으로 일치 확인)'), fileText, fileBtns, fileInput);
+    filePick.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', async () => {
+      const f = fileInput.files && fileInput.files[0];
+      fileInput.value = '';
+      if (!f || !AiMR) return;
+      const v = p.querySelector('video');
+      Sing.prime();
+      fileText.textContent = `"${f.name}" 맞추는 중… (원곡과 비교)`;
+      const r = await AiMR.loadFile(f, v);
+      if (r) showToast(p, r.ok ? `🎼 MR 일치! 싱크 ${r.offset >= 0 ? '+' : ''}${r.offset.toFixed(3)}초 · 반주 상쇄 ${r.matchDb.toFixed(0)}dB` : `MR을 맞췄지만 원곡 반주와 달라 보여요 (상쇄 ${r.matchDb.toFixed(0)}dB)`, 4500);
+      root._refresh();
+    });
+    fileClear.addEventListener('click', () => { if (AiMR) AiMR.clearFile(); root._refresh(); });
+    mmBody.append(aiBox, fileBox);
 
     // 마이크 선택 (연결된 마이크 목록)
     const micBody = subPage('micsel', '마이크 선택');
@@ -1359,6 +1453,22 @@
       syncItem._val.textContent = m;
       pauseItem._val.textContent = pauseLabel(settings.scorePause);
       mrLevelItem._val.textContent = mrLevelLabel();
+      for (const o of mmOpts) o.classList.toggle('selected', o._key === settings.mrMethod);
+      if (AiMR) {
+        const st = AiMR.state();
+        const now = st.cover === 'ai' ? 'AI 반주' : st.cover === 'file' ? 'MR 파일' : st.cover === 'dsp' ? '주파수' : '';
+        mrMethodItem._val.textContent = methodLabel() + (Sing.isMR() && now ? ` · ${now}` : '');
+        const pr = st.progress;
+        aiBar.style.display = st.ai === 'loading' && pr && pr.total ? '' : 'none';
+        if (pr && pr.total) aiBar.firstChild.style.width = Math.round(pr.got / pr.total * 100) + '%';
+        aiText.textContent = st.ai === 'ready' ? `준비됨 · ${st.ep === 'webgpu' ? '그래픽카드' : 'CPU'}${st.speed ? ` · ${speedText(st.speed)}` : ''}${st.cover === 'ai' ? ` · ${Math.round(st.aheadSec)}초 앞까지 분리됨` : ''}${st.speed && st.speed < 1.1 ? ' · 따라가기 어려워요' : ''}`
+          : st.ai === 'loading' ? (pr && pr.phase === 'session' ? '모델을 그래픽카드에 올리는 중…' : pr && pr.total ? `모델 내려받는 중 ${Math.round(pr.got / pr.total * 100)}% (처음 한 번만)` : '준비 중…')
+          : st.ai === 'error' ? `오류: ${st.error}` : settings.aiConsent ? 'MR 모드를 켜면 시작해요' : '모델을 받으면 AI로 보컬을 분리해요 (처음 한 번만 약 180MB)';
+        aiGet.style.display = st.ai === 'ready' || st.ai === 'loading' ? 'none' : '';
+        const f = st.file;
+        fileText.textContent = st.fileBusy ? '원곡과 맞추는 중…' : f ? `${f.name} · 싱크 ${f.offset >= 0 ? '+' : ''}${f.offset.toFixed(3)}초 · 반주 상쇄 ${f.matchDb.toFixed(0)}dB ${f.ok ? '✓ 같은 MR' : '⚠ 다른 MR 같아요'}` : '같은 반주(MR)를 쓴 커버라면 원곡 대신 MR을 정확히 맞춰 들려줘요. 보컬이 쉬는 부분이 포함되면 판정이 정확해요.';
+        fileClear.style.display = f ? '' : 'none';
+      }
       for (const o of mrOpts) o.classList.toggle('selected', o._key === settings.mrLevel);
       const ml = Sing.isScoring() && Sing.micInfo().label ? Sing.micInfo().label : (settings.micId ? settings.micLabel : '');
       micItem._val.textContent = ml ? shortMic(ml).slice(0, 14) + (shortMic(ml).length > 14 ? '…' : '') : '기본';

@@ -160,3 +160,9 @@
 .ykpron-mopt-2 { height: auto; min-height: 44px; padding-top: 5px; padding-bottom: 5px; }
 .ykpron-mopt-2 .ykpron-mopt-label { display: flex; flex-direction: column; white-space: normal; }
 .ykpron-mopt-2 small { font-size: 11px; color: #aaa; font-weight: 400; }
+.ykpron-mbox { margin: 6px 14px 4px; padding: 8px 10px; border-radius: 10px; background: rgba(255,255,255,.06); }
+.ykpron-msub { font-size: 12px; font-weight: 600; color: #fff; margin-bottom: 4px; }
+.ykpron-mbox .ykpron-mtext { font-size: 12px; margin-bottom: 6px; }
+.ykpron-mbox .ykpron-mbtns { flex-wrap: wrap; }
+.ykpron-mprog { height: 4px; border-radius: 2px; background: rgba(255,255,255,.2); overflow: hidden; margin-bottom: 6px; }
+.ykpron-mprog i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #9aa3ff, #f0b3dc); }

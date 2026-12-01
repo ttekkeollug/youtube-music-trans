@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "스텔 커버곡 유튜브 노래방",
-  "version": "2.7.0",
+  "version": "2.8.0",
   "description": "유튜브 자막 아래에 노래 가사의 한국어 발음을 한글로 표시합니다. 자막이 없는 영상도 원문 가사로 표시합니다.",
   "permissions": [
     "storage"
@@ -21,6 +21,7 @@
         "https://www.youtube-nocookie.com/*"
       ],
       "js": [
+        "lib/capture.js",
         "page.js"
       ],
       "run_at": "document_start",
@@ -38,6 +39,7 @@
         "lib/stelpass.js",
         "lib/mr-worklet.js",
         "lib/sing.js",
+        "lib/aimr.js",
         "content.js"
       ],
       "css": [
@@ -65,12 +67,16 @@
   "web_accessible_resources": [
     {
       "resources": [
-        "lib/mr-worklet.js"
+        "lib/mr-worklet.js",
+        "ai/*"
       ],
       "matches": [
         "https://www.youtube.com/*",
         "https://www.youtube-nocookie.com/*"
       ]
     }
-  ]
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  }
 }
