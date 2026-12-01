@@ -11,6 +11,7 @@
     mrMethod: 'auto', // MR 방식: auto(AI 우선) / ai / dsp(주파수) / file(MR 파일)
     aiConsent: false, // AI 모델(약 180MB) 내려받기에 동의했는지
     micId: '', micLabel: '', // 노래방 모드에서 쓸 마이크 ('' = 기본 마이크)
+    shortcuts: {}, // 사용자가 바꾼 단축키 (동작 → 'Alt+KeyS' 형식, ''=끔). 비어 있으면 기본값
     scorePause: 5, // 노래방 모드: 곡이 끝나면 다음 곡 전에 점수를 보여 주며 멈추는 시간(초). 0=멈추지 않음, -1=직접 넘길 때까지
   };
   const settings = { ...DEFAULTS };
@@ -782,7 +783,7 @@
     vs.manualOffset = d ? Math.round((vs.manualOffset + d) * 10) / 10 : 0;
     try { chrome.storage.local.set({ ['off:' + vs.vid]: vs.manualOffset }); } catch (err) { /* 무시 */ }
     const total = (vs.align.offset || 0) + vs.manualOffset;
-    showToast(p, `가사 싱크 ${vs.manualOffset >= 0 ? '+' : ''}${vs.manualOffset.toFixed(1)}초 (합계 ${total.toFixed(1)}초) · Alt+, / Alt+. / Alt+/`);
+    showToast(p, `가사 싱크 ${vs.manualOffset >= 0 ? '+' : ''}${vs.manualOffset.toFixed(1)}초 (합계 ${total.toFixed(1)}초)`);
     if (panel && panel._refresh) panel._refresh();
     schedule();
   }
@@ -1021,6 +1022,7 @@
     back: 'M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z',
     hourglass: 'M6 2v6h.01L6 8.01 10 12l-4 4 .01.01H6V22h12v-5.99h-.01L18 16l-4-4 4-3.99-.01-.01H18V2H6zm10 14.5V20H8v-3.5l4-4 4 4zm-4-5-4-4V4h8v3.5l-4 4z',
     check: 'M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z',
+    keyboard: 'M20 5H4c-1.1 0-1.99.9-1.99 2L2 17c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm-9 3h2v2h-2V8zm0 3h2v2h-2v-2zM8 8h2v2H8V8zm0 3h2v2H8v-2zm-1 2H5v-2h2v2zm0-3H5V8h2v2zm9 7H8v-2h8v2zm0-4h-2v-2h2v2zm0-3h-2V8h2v2zm3 3h-2v-2h2v2zm0-3h-2V8h2v2z',
   };
   function svg(name, size = 24) {
     const s = document.createElementNS(SVG_NS, 'svg');
@@ -1132,7 +1134,8 @@
     const syncItem = item('sync', '가사 싱크', { page: 'sync' });
     const searchItem = item('search', '가사 찾기', { page: 'search' });
     const lockItem = item('lock', '노래방 잠금', { page: 'lock' });
-    main.append(el('div', 'ykpron-mi-sep'), syncItem, searchItem, lockItem);
+    const keysItem = item('keyboard', '단축키', { page: 'keys' });
+    main.append(el('div', 'ykpron-mi-sep'), syncItem, searchItem, lockItem, keysItem);
     pages.main = main;
 
     // 하위 화면 공통: 머리글(뒤로)
@@ -1160,8 +1163,9 @@
       b.addEventListener('click', () => adjustOffset(p, d));
       return b;
     };
-    syncBtns.append(mkBtn('−0.5초', -0.5, '가사를 빠르게 (Alt+.)'), mkBtn('+0.5초', 0.5, '가사를 늦게 (Alt+,)'), mkBtn('초기화', 0, '수동 조정 초기화 (Alt+/)'));
-    syncBody.append(syncLabel, syncBtns, el('div', 'ykpron-mhint', '단축키: Alt+, (가사 늦게) · Alt+. (가사 빠르게) · Alt+/ (초기화)'));
+    syncBtns.append(mkBtn('−0.5초', -0.5, '가사를 빠르게'), mkBtn('+0.5초', 0.5, '가사를 늦게'), mkBtn('초기화', 0, '수동 조정 초기화'));
+    const syncHint = el('div', 'ykpron-mhint');
+    syncBody.append(syncLabel, syncBtns, syncHint);
 
     // 가사 찾기
     const searchBody = subPage('search', '가사 찾기');
@@ -1177,6 +1181,49 @@
     const clear = el('button', 'ykpron-mbtn ykpron-mbtn-wide', '이 영상 가사 끄기');
     clear.type = 'button';
     searchBody.append(status, form, list, clear);
+
+    // 단축키 지정
+    const keysBody = subPage('keys', '단축키');
+    keysBody.classList.add('ykpron-mlist');
+    const keysHint = el('div', 'ykpron-mhint ykpron-mhint-top', '바꿀 동작을 누른 뒤 원하는 키 조합을 누르세요. Esc 취소 · Delete 지우기');
+    keysBody.appendChild(keysHint);
+    const keyRows = [];
+    for (const [id, label] of SHORTCUTS) {
+      const r = el('div', 'ykpron-mopt ykpron-keyrow');
+      r.tabIndex = 0;
+      const name = el('span', 'ykpron-mopt-label', label);
+      const val = el('kbd', 'ykpron-kbd');
+      r.append(name, val);
+      r._id = id; r._val = val;
+      r.addEventListener('click', () => {
+        if (capturing) capturing.cancel();
+        for (const x of keyRows) x.classList.remove('capturing');
+        r.classList.add('capturing');
+        val.textContent = '키를 누르세요…';
+        keysHint.textContent = '원하는 키 조합을 누르세요. Esc 취소 · Delete 지우기';
+        capturing = {
+          cancel: () => { r.classList.remove('capturing'); root._refresh(); },
+          warn: (msg) => { keysHint.textContent = '⚠ ' + msg; },
+          set: (c) => {
+            const next = { ...(settings.shortcuts || {}) };
+            // 같은 조합을 쓰던 다른 동작은 비운다
+            let moved = '';
+            if (c) for (const [oid, olabel] of SHORTCUTS) if (oid !== id && keyOf(oid) === c) { next[oid] = ''; moved = olabel; }
+            next[id] = c;
+            saveSetting('shortcuts', next);
+            r.classList.remove('capturing');
+            keysHint.textContent = c ? `${label}: ${comboLabel(c)}${moved ? ` (‘${moved}’에서 옮김)` : ''}` : `${label}: 단축키 없음`;
+            root._refresh();
+          },
+        };
+      });
+      keyRows.push(r);
+      keysBody.appendChild(r);
+    }
+    const keysReset = el('button', 'ykpron-mbtn ykpron-mbtn-wide ykpron-mbtn-in', '기본값으로 되돌리기');
+    keysReset.type = 'button';
+    keysReset.addEventListener('click', () => { if (capturing) capturing.cancel(); capturing = null; saveSetting('shortcuts', {}); keysHint.textContent = '기본 단축키로 되돌렸어요.'; root._refresh(); });
+    keysBody.appendChild(keysReset);
 
     // 곡 끝 점수 확인 시간 (유튜브 '재생 속도'처럼 고르는 목록)
     const pauseBody = subPage('pause', '곡 끝 점수 확인');
@@ -1341,6 +1388,7 @@
     root.append(...Object.values(pages));
 
     function go(name) {
+      if (name !== 'keys' && capturing) { capturing = null; }
       current = name;
       for (const [k, pg] of Object.entries(pages)) pg.style.display = k === name ? '' : 'none';
       if (name === 'search' && root._vid !== vs.vid) {
@@ -1436,7 +1484,10 @@
       const total = (vs.align.offset || 0) + vs.manualOffset;
       const m = `${vs.manualOffset >= 0 ? '+' : ''}${vs.manualOffset.toFixed(1)}초`;
       syncItem._val.textContent = m;
+      syncHint.textContent = `단축키: ${comboLabel(keyOf('later'))} 늦게 · ${comboLabel(keyOf('earlier'))} 빠르게 · ${comboLabel(keyOf('reset'))} 초기화 (설정 → 단축키에서 바꿀 수 있어요)`;
       pauseItem._val.textContent = pauseLabel(settings.scorePause);
+      for (const r of keyRows) if (!r.classList.contains('capturing')) r._val.textContent = comboLabel(keyOf(r._id));
+      keysItem._val.textContent = comboLabel(keyOf('panel')) !== '없음' ? comboLabel(keyOf('panel')) + ' 설정' : '';
       mrLevelItem._val.textContent = mrLevelLabel();
       for (const o of mmOpts) o.classList.toggle('selected', o._key === settings.mrMethod);
       if (AiMR) {
@@ -1585,18 +1636,95 @@
     return hide();
   }
 
-  // 자막 없는 모드 싱크 수동 조정: Alt+, (가사 늦게) / Alt+. (가사 빠르게) / Alt+/ (초기화)
+  // ── 단축키 ──
+  const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+  const SHORTCUTS = [
+    ['subs', '노래 발음·가사 자막 켜기/끄기', 'Alt+KeyS'],
+    ['panel', '설정 팝업 열기/닫기', 'Alt+KeyO'],
+    ['mr', 'MR 모드 켜기/끄기', 'Alt+KeyM'],
+    ['score', '노래방 모드 켜기/끄기', 'Alt+KeyK'],
+    ['orig', '원문 가사 함께 켜기/끄기', ''],
+    ['trans', '한국어 번역 함께 켜기/끄기', ''],
+    ['later', '가사 싱크 늦게 (+0.5초)', 'Alt+Comma'],
+    ['earlier', '가사 싱크 빠르게 (−0.5초)', 'Alt+Period'],
+    ['reset', '가사 싱크 초기화', 'Alt+Slash'],
+  ];
+  const keyOf = (id) => {
+    const o = settings.shortcuts || {};
+    return Object.prototype.hasOwnProperty.call(o, id) ? o[id] : (SHORTCUTS.find((x) => x[0] === id) || [])[2] || '';
+  };
+  function comboOf(e) {
+    if (['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock'].includes(e.key)) return '';
+    const mods = [];
+    if (e.ctrlKey) mods.push('Ctrl');
+    if (e.altKey) mods.push('Alt');
+    if (e.shiftKey) mods.push('Shift');
+    if (e.metaKey) mods.push('Meta');
+    return [...mods, e.code].join('+');
+  }
+  const KEY_NAMES = { Comma: ',', Period: '.', Slash: '/', Semicolon: ';', Quote: "'", BracketLeft: '[', BracketRight: ']', Backslash: '\\', Minus: '-', Equal: '=', Backquote: '`', Space: 'Space', ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', Enter: 'Enter', Tab: 'Tab' };
+  function comboLabel(c) {
+    if (!c) return '없음';
+    return c.split('+').map((k) => {
+      if (k === 'Ctrl') return IS_MAC ? '⌃' : 'Ctrl';
+      if (k === 'Alt') return IS_MAC ? '⌥' : 'Alt';
+      if (k === 'Shift') return IS_MAC ? '⇧' : 'Shift';
+      if (k === 'Meta') return IS_MAC ? '⌘' : 'Win';
+      if (/^Key[A-Z]$/.test(k)) return k.slice(3);
+      if (/^Digit\d$/.test(k)) return k.slice(5);
+      if (/^Numpad/.test(k)) return 'Num ' + k.slice(6);
+      return KEY_NAMES[k] || k;
+    }).join(IS_MAC ? ' ' : '+');
+  }
+  // 브라우저·운영체제가 쓰는 조합이나 유튜브 기본 단축키(조합키 없는 글자)는 막는다
+  function comboProblem(c) {
+    const parts = c.split('+'), code = parts[parts.length - 1], mods = parts.slice(0, -1);
+    if (!mods.length && !/^F\d{1,2}$/.test(code)) return '유튜브 기본 단축키와 겹치지 않게 Alt(⌥)·Ctrl·Shift 같은 조합키를 함께 눌러 주세요.';
+    if (mods.length === 1 && mods[0] === 'Shift' && !/^F\d{1,2}$/.test(code)) return 'Shift만 쓰면 글자 입력·유튜브 단축키와 겹쳐요. Alt(⌥)나 Ctrl을 함께 눌러 주세요.';
+    const reserved = ['KeyW', 'KeyT', 'KeyN', 'KeyQ', 'KeyR', 'KeyL', 'KeyF', 'KeyP', 'KeyH', 'KeyJ', 'KeyD', 'Tab'];
+    if ((mods.includes('Ctrl') || mods.includes('Meta')) && !mods.includes('Alt') && reserved.includes(code)) return '브라우저가 쓰는 단축키라 쓸 수 없어요.';
+    return '';
+  }
+  async function runShortcut(id, p) {
+    switch (id) {
+      case 'subs': saveSetting('subsOn', !settings.subsOn); showToast(p, settings.subsOn ? '노래 발음·가사 자막 켜짐' : '노래 발음·가사 자막 꺼짐'); break;
+      case 'panel': togglePanel(p); break;
+      case 'mr': await toggleMR(p, !Sing.isMR(), { checked: !Sing.isMR() }); break;
+      case 'score': await toggleScore(p, !Sing.isScoring(), { checked: !Sing.isScoring() }); break;
+      case 'orig': saveSetting('showOrig', !settings.showOrig); showToast(p, `원문 가사 ${settings.showOrig ? '켜짐' : '꺼짐'}`); break;
+      case 'trans': saveSetting('showTrans', !settings.showTrans); showToast(p, `한국어 번역 ${settings.showTrans ? '켜짐' : '꺼짐'}`); break;
+      case 'later': adjustOffset(p, 0.5); break;
+      case 'earlier': adjustOffset(p, -0.5); break;
+      case 'reset': adjustOffset(p, 0); break;
+    }
+    if (panel && panel.style.display === 'block' && panel._refresh) panel._refresh();
+  }
+  let capturing = null; // 단축키 지정 중인 동작
   window.addEventListener('keydown', (e) => {
-    if (!e.altKey || e.ctrlKey || e.metaKey || !vs.vid) return;
-    let d = 0;
-    if (e.code === 'Comma') d = 0.5;
-    else if (e.code === 'Period') d = -0.5;
-    else if (e.code !== 'Slash') return;
+    if (capturing) {
+      e.preventDefault(); e.stopPropagation();
+      const done = capturing;
+      if (e.key === 'Escape') { capturing = null; done.cancel(); return; }
+      if ((e.key === 'Backspace' || e.key === 'Delete') && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) { capturing = null; done.set(''); return; }
+      const c = comboOf(e);
+      if (!c) return; // 조합키만 누른 상태
+      const bad = comboProblem(c);
+      if (bad) { done.warn(bad); return; }
+      capturing = null; done.set(c);
+      return;
+    }
+    if (!vs.vid || e.repeat) return;
+    const t = e.target;
+    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return; // 글자 입력 중
+    const c = comboOf(e);
+    if (!c) return;
+    const hit = SHORTCUTS.find((x) => keyOf(x[0]) === c);
+    if (!hit) return;
     const p = findPlayer();
     if (!p) return;
     e.preventDefault();
     e.stopPropagation();
-    adjustOffset(p, d);
+    runShortcut(hit[0], p);
   }, true);
 
   setInterval(tick, 250);

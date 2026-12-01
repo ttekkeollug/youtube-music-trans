@@ -159,3 +159,10 @@
   content: ""; position: absolute; left: 50%; bottom: 22%; width: 22px; height: 3px;
   margin-left: -11px; border-radius: 3px; background: linear-gradient(90deg, #9aa3ff, #f0b3dc);
 }
+/* 단축키 화면 */
+.ykpron-keyrow { justify-content: space-between; gap: 10px; }
+.ykpron-keyrow .ykpron-mopt-label { font-size: 13px; }
+.ykpron-kbd { flex: 0 0 auto; padding: 2px 8px; border-radius: 6px; background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.2); color: #fff; font: 600 12px/1.6 Roboto, "Noto Sans KR", sans-serif; white-space: nowrap; }
+.ykpron-keyrow.capturing { background: rgba(160,138,232,.25); }
+.ykpron-keyrow.capturing .ykpron-kbd { border-color: #c9b8ff; animation: ykpron-blink 1s infinite; }
+@keyframes ykpron-blink { 50% { opacity: .5; } }
