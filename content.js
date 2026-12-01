@@ -624,6 +624,19 @@
       else if (cc) parent.appendChild(b);
       else parent.insertBefore(b, parent.firstChild);
     }
+    // 그 옆에 전용 설정 버튼(톱니바퀴 + '가'): 누르면 유튜브 설정 팝업과 같은 모양의 설정창
+    let gb = p.querySelector('.ykpron-gear');
+    if (!gb && b.parentNode) {
+      gb = document.createElement('button');
+      gb.className = 'ytp-button ykpron-gear';
+      gb.setAttribute('aria-haspopup', 'true');
+      gb.setAttribute('aria-expanded', 'false');
+      gb.setAttribute('aria-label', '노래 발음·가사 설정');
+      gb.title = '노래 발음·가사 설정 (스텔 커버곡 유튜브 노래방)';
+      gb.appendChild(logoIcon());
+      gb.addEventListener('click', (e) => { e.stopPropagation(); togglePanel(p); });
+      b.parentNode.insertBefore(gb, b.nextSibling);
+    }
     const on = !!settings.subsOn;
     if (b.getAttribute('aria-pressed') !== String(on)) {
       b.setAttribute('aria-pressed', String(on));
@@ -661,8 +674,7 @@
         if (st && !st.ok) { // 잠겨 있으면 설정창에서 구독할 채널을 보여 준다
           const gear = p.querySelector('.ytp-settings-button');
           if (gear) gear.click();
-          openPanel(p);
-          showToast(p, '🔒 스텔라이브 채널을 모두 구독하면 열리는 기능이에요.', 3000);
+          openPanel(p, 'lock');
           return;
         }
         const box = { checked: !isOn() };
@@ -754,19 +766,6 @@
     return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
   }
 
-  function toggleRow(label, key) {
-    const row = document.createElement('label');
-    row.className = 'ykpron-panel-row';
-    const span = document.createElement('span');
-    span.textContent = label;
-    const box = document.createElement('input');
-    box.type = 'checkbox';
-    box.checked = !!settings[key];
-    box.addEventListener('change', () => saveSetting(key, box.checked));
-    row.append(span, box);
-    row._sync = () => { box.checked = !!settings[key]; };
-    return row;
-  }
 
   function adjustOffset(p, d) {
     vs.manualLoaded = true;
@@ -788,13 +787,6 @@
     return s.ok;
   }
 
-  function lockText(s) {
-    if (!s) return '구독 상태를 확인하는 중…';
-    if (s.ok) return '';
-    if (!s.loggedIn) return '유튜브에 로그인해야 쓸 수 있어요. 로그인 후 "다시 확인"을 눌러 주세요.';
-    const n = s.missing.length + s.unknown.length;
-    return `스텔라이브 멤버·공식·강지 채널을 모두 구독하면 열려요. 아직 ${n}개 남았어요:`;
-  }
 
   async function toggleMR(p, on, box) {
     const v = p.querySelector('video');
@@ -887,117 +879,205 @@
     resultTimer = setTimeout(() => { if (resultBox) resultBox.style.display = 'none'; }, 15000);
   }
 
-  function buildKara(p) {
-    const box = document.createElement('div');
-    box.className = 'ykpron-panel-kara';
-    const head = document.createElement('div');
-    head.className = 'ykpron-panel-kara-head';
-    head.textContent = '🎤 노래방 기능 · 스텔라이브 구독자 전용';
-    const mk = (label, onToggle, isOn) => {
-      const row = document.createElement('label');
-      row.className = 'ykpron-panel-row';
-      const span = document.createElement('span');
-      span.textContent = label;
-      const cb = document.createElement('input');
-      cb.type = 'checkbox';
-      cb.addEventListener('change', () => onToggle(p, cb.checked, cb));
-      row.append(span, cb);
-      row._sync = () => { cb.checked = isOn(); };
-      return row;
-    };
-    const mr = mk('MR 모드 (보컬 줄이기)', toggleMR, () => Sing.isMR());
-    const sc = mk('노래방 모드 (마이크 점수)', toggleScore, () => Sing.isScoring());
-    const lock = document.createElement('div');
-    lock.className = 'ykpron-panel-lock';
-    box.append(head, mr, sc, lock);
-    box._rows = [mr, sc];
-    box._lock = (s) => {
-      box.classList.toggle('locked', !(s && s.ok));
-      lock.textContent = '';
-      if (s && s.ok) return;
-      const t = document.createElement('div');
-      t.textContent = '🔒 ' + lockText(s);
-      lock.appendChild(t);
-      if (s && s.loggedIn) {
-        const links = document.createElement('div');
-        links.className = 'ykpron-panel-links';
-        for (const ch of Pass.CHANNELS) {
-          if (!s.missing.includes(ch.handle) && !s.unknown.includes(ch.handle)) continue;
-          const a = document.createElement('a');
-          a.href = 'https://www.youtube.com/@' + ch.handle;
-          a.target = '_blank';
-          a.rel = 'noopener';
-          a.textContent = ch.name + (s.unknown.includes(ch.handle) ? ' (확인 실패)' : '');
-          links.appendChild(a);
-        }
-        lock.appendChild(links);
-      }
-      const again = document.createElement('button');
-      again.type = 'button';
-      again.textContent = '구독 다시 확인';
-      again.addEventListener('click', async () => {
-        again.disabled = true;
-        again.textContent = '확인 중…';
-        const ok = await unlocked(true);
-        if (ok) showToast(p, '🌟 잠금 해제! MR 모드와 마이크 점수를 쓸 수 있어요.', 3000);
-        else { again.disabled = false; again.textContent = '구독 다시 확인'; }
-      });
-      lock.appendChild(again);
-    };
-    return box;
+  // ── 전용 설정 팝업 (유튜브 설정 팝업과 같은 모양) ──
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  const ICONS = {
+    subs: 'M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zM4 12h4v2H4v-2zm10 6H4v-2h10v2zm6 0h-4v-2h4v2zm0-4H10v-2h10v2z',
+    orig: 'M3 18h12v-2H3v2zM3 6v2h18V6H3zm0 7h18v-2H3v2z',
+    trans: 'M12.87 15.07l-2.54-2.51.03-.03A17.52 17.52 0 0 0 14.07 6H17V4h-7V2H8v2H1v2h11.17C11.5 7.92 10.44 9.75 9 11.35 8.07 10.32 7.3 9.19 6.69 8h-2c.73 1.63 1.73 3.17 2.98 4.56l-5.09 5.02L4 19l5-5 3.11 3.11.76-2.04zM18.5 10h-2L12 22h2l1.12-3h4.75L21 22h2l-4.5-12zm-2.62 7l1.62-4.33L19.12 17h-3.24z',
+    mr: 'M12 1a9 9 0 0 0-9 9v7c0 1.66 1.34 3 3 3h3v-8H5v-2a7 7 0 0 1 14 0v2h-4v8h3c1.66 0 3-1.34 3-3v-7a9 9 0 0 0-9-9z',
+    mic: 'M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.3-3c0 3-2.54 5.1-5.3 5.1S6.7 14 6.7 11H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c3.28-.48 6-3.3 6-6.72h-1.7z',
+    sync: 'M15 1H9v2h6V1zm-4 13h2V8h-2v6zm8.03-6.61l1.42-1.42c-.43-.51-.9-.99-1.41-1.41l-1.42 1.42A8.96 8.96 0 0 0 12 4a9 9 0 1 0 9 9c0-2.12-.74-4.07-1.97-5.61zM12 20a7 7 0 1 1 0-14 7 7 0 0 1 0 14z',
+    search: 'M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z',
+    lock: 'M18 8h-1V6A5 5 0 0 0 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6a3.1 3.1 0 0 1 6.2 0v2z',
+    gear: 'M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6a3.6 3.6 0 1 1 0-7.2 3.6 3.6 0 0 1 0 7.2z',
+    back: 'M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z',
+  };
+  function svg(name, size = 24) {
+    const s = document.createElementNS(SVG_NS, 'svg');
+    s.setAttribute('viewBox', '0 0 24 24');
+    s.setAttribute('width', size);
+    s.setAttribute('height', size);
+    const path = document.createElementNS(SVG_NS, 'path');
+    path.setAttribute('d', ICONS[name]);
+    path.setAttribute('fill', 'currentColor');
+    s.appendChild(path);
+    return s;
+  }
+  // 자막(CC) 버튼 모양 + 제작자 로고 느낌(그라데이션 4성 별과 궤도)
+  function logoIcon() {
+    const mk = (tag, attrs) => { const e = document.createElementNS(SVG_NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
+    const s = mk('svg', { viewBox: '0 0 24 24', width: '100%', height: '100%', class: 'ykpron-logo' });
+    const defs = mk('defs', {});
+    const lg = mk('linearGradient', { id: 'ykpron-logo-grad', x1: '0', y1: '0', x2: '1', y2: '1' });
+    lg.append(mk('stop', { offset: '0', 'stop-color': '#9aa3ff' }), mk('stop', { offset: '.55', 'stop-color': '#b9a2f2' }), mk('stop', { offset: '1', 'stop-color': '#f0b3dc' }));
+    defs.appendChild(lg);
+    s.append(defs,
+      mk('rect', { x: '2.5', y: '5', width: '19', height: '14', rx: '2.5', fill: 'none', stroke: '#fff', 'stroke-width': '2' }),
+      mk('ellipse', { cx: '12', cy: '12', rx: '6.6', ry: '2.4', transform: 'rotate(-22 12 12)', fill: 'none', stroke: '#e4defa', 'stroke-opacity': '.85', 'stroke-width': '1.1', class: 'ykpron-logo-orbit' }),
+      mk('path', { d: 'M12 6.6 Q12.7 11.3 16.6 12 Q12.7 12.7 12 17.4 Q11.3 12.7 7.4 12 Q11.3 11.3 12 6.6Z', fill: 'url(#ykpron-logo-grad)', class: 'ykpron-logo-star' }),
+      mk('circle', { cx: '17.6', cy: '9.6', r: '1.1', fill: '#fff' }));
+    return s;
+  }
+  function el(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+
+  function lockText(s) {
+    if (!s) return '구독 상태를 확인하는 중…';
+    if (s.ok) return '잠금 해제됨 · MR 모드와 노래방 모드를 쓸 수 있어요.';
+    if (!s.loggedIn) return '유튜브에 로그인해야 쓸 수 있어요. 로그인 후 "다시 확인"을 눌러 주세요.';
+    const n = s.missing.length + s.unknown.length;
+    return `스텔라이브 멤버·공식·강지 채널을 모두 구독하면 열려요. 아직 ${n}개 남았어요.`;
   }
 
   function buildPanel(p) {
-    const el = document.createElement('div');
-    el.className = 'ykpron-panel';
-    const title = document.createElement('div');
-    title.className = 'ykpron-panel-title';
-    title.textContent = '노래 발음·가사';
-    const rows = [toggleRow('노래 발음·가사 자막 표시', 'subsOn'), toggleRow('원문 가사도 함께', 'showOrig'), toggleRow('한국어 번역도 함께', 'showTrans')];
-    const kara = buildKara(p);
-    rows.push(...kara._rows);
-    el._lock = kara._lock;
-    const sync = document.createElement('div');
-    sync.className = 'ykpron-panel-sync';
-    const syncLabel = document.createElement('span');
-    const mk = (text, d, tip) => {
-      const b = document.createElement('button');
+    const root = el('div', 'ykpron-panel ykpron-menu');
+    const pages = {};
+    let current = 'main';
+
+    // 첫 화면
+    const main = el('div', 'ykpron-mpage');
+    const rows = [];
+    const item = (icon, label, opts = {}) => {
+      const it = el('div', 'ykpron-mi');
+      it.tabIndex = 0;
+      const ic = el('div', 'ykpron-mi-icon');
+      if (icon) ic.appendChild(svg(icon));
+      const lb = el('div', 'ykpron-mi-label', label);
+      const ct = el('div', 'ykpron-mi-content');
+      it.append(ic, lb, ct);
+      if (opts.toggle) {
+        it.setAttribute('role', 'menuitemcheckbox');
+        const sw = el('div', 'ykpron-switch');
+        const lk = el('div', 'ykpron-mi-lockicon');
+        lk.appendChild(svg('lock', 16));
+        ct.append(sw, lk);
+        it.addEventListener('click', () => opts.toggle(it));
+        it._sync = () => {
+          it.setAttribute('aria-checked', String(!!opts.isOn()));
+          it.classList.toggle('locked', !!(opts.locked && opts.locked()));
+        };
+        rows.push(it);
+      } else if (opts.page) {
+        it.setAttribute('aria-haspopup', 'true');
+        const val = el('span', 'ykpron-mi-value');
+        const chev = el('span', 'ykpron-mi-chev', '›');
+        ct.append(val, chev);
+        it._val = val;
+        it.addEventListener('click', () => go(opts.page));
+      }
+      return it;
+    };
+    const setting = (key) => (it) => {
+      saveSetting(key, !settings[key]);
+      if (key === 'subsOn') showToast(p, settings.subsOn ? '노래 발음·가사 자막 켜짐' : '노래 발음·가사 자막 꺼짐');
+      it._sync();
+    };
+    const isLocked = () => { const s = Pass.cached(); return !!(s && !s.ok); };
+    const kara = (fn, isOn) => async (it) => {
+      if (isLocked()) { go('lock'); return; }
+      const box = { checked: !isOn() };
+      it.setAttribute('aria-checked', String(box.checked));
+      await fn(p, box.checked, box);
+      it._sync();
+    };
+    main.append(
+      item('subs', '노래 발음·가사 자막', { toggle: setting('subsOn'), isOn: () => settings.subsOn }),
+      item('orig', '원문 가사도 함께', { toggle: setting('showOrig'), isOn: () => settings.showOrig }),
+      item('trans', '한국어 번역도 함께', { toggle: setting('showTrans'), isOn: () => settings.showTrans }),
+      el('div', 'ykpron-mi-sep'),
+      item('mr', 'MR 모드', { toggle: kara(toggleMR, () => Sing.isMR()), isOn: () => Sing.isMR(), locked: isLocked }),
+      item('mic', '노래방 모드', { toggle: kara(toggleScore, () => Sing.isScoring()), isOn: () => Sing.isScoring(), locked: isLocked }),
+    );
+    const syncItem = item('sync', '가사 싱크', { page: 'sync' });
+    const searchItem = item('search', '가사 찾기', { page: 'search' });
+    const lockItem = item('lock', '노래방 잠금', { page: 'lock' });
+    main.append(el('div', 'ykpron-mi-sep'), syncItem, searchItem, lockItem);
+    pages.main = main;
+
+    // 하위 화면 공통: 머리글(뒤로)
+    const subPage = (name, title) => {
+      const pg = el('div', 'ykpron-mpage ykpron-sub');
+      const head = el('div', 'ykpron-mhead');
+      head.tabIndex = 0;
+      head.appendChild(svg('back'));
+      head.appendChild(el('span', '', title));
+      head.addEventListener('click', () => go('main'));
+      const body = el('div', 'ykpron-mbody');
+      pg.append(head, body);
+      pages[name] = pg;
+      return body;
+    };
+
+    // 싱크
+    const syncBody = subPage('sync', '가사 싱크');
+    const syncLabel = el('div', 'ykpron-mtext');
+    const syncBtns = el('div', 'ykpron-mbtns');
+    const mkBtn = (text, d, tip) => {
+      const b = el('button', 'ykpron-mbtn', text);
       b.type = 'button';
-      b.textContent = text;
       b.title = tip;
       b.addEventListener('click', () => adjustOffset(p, d));
       return b;
     };
-    sync.append(syncLabel, mk('−0.5초', -0.5, '가사를 빠르게 (Alt+.)'), mk('+0.5초', 0.5, '가사를 늦게 (Alt+,)'), mk('초기화', 0, '수동 조정 초기화 (Alt+/)'));
-    const status = document.createElement('div');
-    status.className = 'ykpron-panel-status';
-    const form = document.createElement('form');
-    form.className = 'ykpron-panel-form';
-    const input = document.createElement('input');
+    syncBtns.append(mkBtn('−0.5초', -0.5, '가사를 빠르게 (Alt+.)'), mkBtn('+0.5초', 0.5, '가사를 늦게 (Alt+,)'), mkBtn('초기화', 0, '수동 조정 초기화 (Alt+/)'));
+    syncBody.append(syncLabel, syncBtns, el('div', 'ykpron-mhint', '단축키: Alt+, (가사 늦게) · Alt+. (가사 빠르게) · Alt+/ (초기화)'));
+
+    // 가사 찾기
+    const searchBody = subPage('search', '가사 찾기');
+    const status = el('div', 'ykpron-mtext ykpron-panel-status');
+    const form = el('form', 'ykpron-panel-form');
+    const input = el('input');
     input.type = 'text';
     input.placeholder = '노래 제목 (원어 제목이 잘 찾아집니다)';
-    const go = document.createElement('button');
-    go.type = 'submit';
-    go.textContent = '검색';
-    form.append(input, go);
-    const list = document.createElement('div');
-    list.className = 'ykpron-panel-list';
-    const foot = document.createElement('div');
-    foot.className = 'ykpron-panel-foot';
-    const clear = document.createElement('button');
+    const goBtn = el('button', 'ykpron-mbtn', '검색');
+    goBtn.type = 'submit';
+    form.append(input, goBtn);
+    const list = el('div', 'ykpron-panel-list');
+    const clear = el('button', 'ykpron-mbtn ykpron-mbtn-wide', '이 영상 가사 끄기');
     clear.type = 'button';
-    clear.textContent = '이 영상 가사 끄기';
-    const close = document.createElement('button');
-    close.type = 'button';
-    close.textContent = '닫기';
-    const hint = document.createElement('span');
-    hint.textContent = '가사 직접 찾기: 노래 제목 검색 후 선택';
-    foot.append(hint, clear, close);
-    el.append(title, ...rows.slice(0, 3), kara, sync, status, form, list, foot);
+    searchBody.append(status, form, list, clear);
+
+    // 잠금
+    const lockBody = subPage('lock', '노래방 잠금');
+    const lockMsg = el('div', 'ykpron-mtext');
+    const links = el('div', 'ykpron-panel-links');
+    const again = el('button', 'ykpron-mbtn ykpron-mbtn-wide', '구독 다시 확인');
+    again.type = 'button';
+    lockBody.append(lockMsg, links, again);
+
+    root.append(...Object.values(pages));
+
+    function go(name) {
+      current = name;
+      for (const [k, pg] of Object.entries(pages)) pg.style.display = k === name ? '' : 'none';
+      if (name === 'search' && root._vid !== vs.vid) {
+        root._vid = vs.vid;
+        input.value = '';
+        runSearch(''); // 영상 제목으로 먼저 검색해 후보를 보여 준다
+      }
+      if (name === 'search') setTimeout(() => { try { input.focus(); } catch (e) { /* 무시 */ } }, 0);
+      if (name === 'lock') unlocked(false).catch(() => {});
+      root._refresh();
+      place();
+    }
+
+    // 플레이어 컨트롤 바로 위, 오른쪽에 (유튜브 설정 팝업 위치)
+    function place() {
+      const bar = p.querySelector('.ytp-chrome-bottom');
+      const pr = p.getBoundingClientRect();
+      const bottom = bar ? Math.max(12, pr.bottom - bar.getBoundingClientRect().top + 12) : 60;
+      root.style.bottom = bottom + 'px';
+      root.style.maxHeight = Math.max(160, pr.height - bottom - 12) + 'px';
+    }
 
     // 패널 안의 키 입력·클릭이 유튜브 단축키나 재생/일시정지로 넘어가지 않게
-    for (const t of ['keydown', 'keyup', 'keypress']) el.addEventListener(t, (e) => e.stopPropagation());
-    for (const t of ['click', 'mousedown', 'mouseup', 'dblclick', 'wheel']) el.addEventListener(t, (e) => e.stopPropagation());
+    for (const t of ['keydown', 'keyup', 'keypress']) root.addEventListener(t, (e) => e.stopPropagation());
+    for (const t of ['click', 'mousedown', 'mouseup', 'dblclick', 'wheel']) root.addEventListener(t, (e) => e.stopPropagation());
 
     const runSearch = async (query) => {
       list.textContent = '검색 중…';
@@ -1008,36 +1088,26 @@
       list.textContent = '';
       if (!res.results.length) { list.textContent = '결과가 없습니다. 원어 제목이나 가수 이름으로 검색해 보세요.'; return; }
       for (const r of res.results) {
-        const item = document.createElement('button');
-        item.type = 'button';
-        item.className = 'ykpron-panel-item';
-        const name = document.createElement('b');
-        name.textContent = r.track;
-        const sub = document.createElement('span');
-        sub.textContent = ` ${r.artist}${r.duration ? ' · ' + fmtDur(r.duration) : ''}${r.synced ? ' · 싱크' : ' · 싱크 없음'}`;
-        item.append(name, sub);
-        item.addEventListener('click', () => choose(r, item));
-        list.appendChild(item);
+        const b = el('button', 'ykpron-panel-item');
+        b.type = 'button';
+        b.append(el('b', '', r.track), el('span', '', ` ${r.artist}${r.duration ? ' · ' + fmtDur(r.duration) : ''}${r.synced ? ' · 싱크' : ' · 싱크 없음'}`));
+        b.addEventListener('click', () => choose(r, b));
+        list.appendChild(b);
       }
     };
-
-    const choose = async (r, item) => {
+    const choose = async (r, b) => {
       const mine = vs;
-      item.disabled = true;
+      b.disabled = true;
       status.textContent = `"${r.track}" 가사를 준비하는 중… (줄마다 발음 변환)`;
       const res = await send({ type: 'setLyrics', videoId: mine.vid, id: r.id });
-      item.disabled = false;
+      b.disabled = false;
       if (mine !== vs) return;
       if (!res || !res.pkg) { status.textContent = '가사를 불러오지 못했습니다.'; return; }
       applyPkg(res.pkg);
       status.textContent = statusText();
       showToast(p, `가사 적용: ${res.pkg.track} – ${res.pkg.artist}`);
     };
-
-    form.addEventListener('submit', (e) => {
-      e.preventDefault();
-      runSearch(input.value.trim());
-    });
+    form.addEventListener('submit', (e) => { e.preventDefault(); runSearch(input.value.trim()); });
     clear.addEventListener('click', async () => {
       const mine = vs;
       await send({ type: 'clearLyrics', videoId: mine.vid });
@@ -1046,49 +1116,89 @@
       status.textContent = '이 영상에서는 가사를 쓰지 않습니다. 다시 쓰려면 검색해서 고르세요.';
       schedule();
     });
-    close.addEventListener('click', () => { el.style.display = 'none'; });
-    el._refresh = () => {
-      status.textContent = statusText();
+    again.addEventListener('click', async () => {
+      again.disabled = true;
+      again.textContent = '확인 중…';
+      const ok = await unlocked(true);
+      again.disabled = false;
+      again.textContent = '구독 다시 확인';
+      if (ok) showToast(p, '🌟 잠금 해제! MR 모드와 노래방 모드를 쓸 수 있어요.', 3000);
+    });
+
+    root._lock = (s) => {
+      lockMsg.textContent = lockText(s);
+      links.textContent = '';
+      if (s && s.loggedIn && !s.ok) {
+        for (const ch of Pass.CHANNELS) {
+          if (!s.missing.includes(ch.handle) && !s.unknown.includes(ch.handle)) continue;
+          const a = el('a', '', ch.name + (s.unknown.includes(ch.handle) ? ' (확인 실패)' : ''));
+          a.href = 'https://www.youtube.com/@' + ch.handle;
+          a.target = '_blank';
+          a.rel = 'noopener';
+          links.appendChild(a);
+        }
+      }
+      again.style.display = s && s.ok ? 'none' : '';
+      lockItem._val.textContent = !s ? '확인 중' : s.ok ? '해제됨' : !s.loggedIn ? '로그인 필요' : `${s.missing.length + s.unknown.length}개 남음`;
+      for (const r of rows) r._sync();
+    };
+    root._refresh = () => {
       for (const r of rows) r._sync();
       const total = (vs.align.offset || 0) + vs.manualOffset;
-      syncLabel.textContent = `싱크 ${vs.manualOffset >= 0 ? '+' : ''}${vs.manualOffset.toFixed(1)}초` + (vs.align.confident ? ` (자동 ${vs.align.offset.toFixed(1)}초 · 합계 ${total.toFixed(1)}초)` : '');
+      const m = `${vs.manualOffset >= 0 ? '+' : ''}${vs.manualOffset.toFixed(1)}초`;
+      syncItem._val.textContent = m;
+      syncLabel.textContent = `수동 조정 ${m}` + (vs.align.confident ? ` · 자동 ${vs.align.offset.toFixed(1)}초 · 합계 ${total.toFixed(1)}초` : '');
+      const l = vs.lyr;
+      searchItem._val.textContent = l.status === 'ready' ? (l.pkg.manual ? '직접 선택' : '찾음') : l.status === 'loading' ? '찾는 중' : l.status === 'none' ? '못 찾음' : '';
+      if (current === 'search' && !list.contains(document.activeElement)) status.textContent = statusText();
     };
-    el._search = runSearch;
-    el._vid = '';
-    return el;
+    root._go = go;
+    root._place = place;
+    root._vid = '';
+    go('main');
+    return root;
   }
 
-  function openPanel(p) {
+  function ensurePanel(p) {
     if (!panel || panel.parentNode !== p) {
       if (panel) panel.remove();
       panel = buildPanel(p);
       p.appendChild(panel);
     }
-    if (panel.style.display === 'block') return;
-    togglePanel(p);
+    return panel;
+  }
+
+  function openPanel(p, page) {
+    ensurePanel(p);
+    if (panel.style.display !== 'block') togglePanel(p);
+    if (page) panel._go(page);
   }
 
   function togglePanel(p) {
-    if (!panel || panel.parentNode !== p) {
-      if (panel) panel.remove();
-      panel = buildPanel(p);
-      p.appendChild(panel);
-    }
+    ensurePanel(p);
     const open = panel.style.display !== 'block';
     panel.style.display = open ? 'block' : 'none';
     if (open) {
+      // 유튜브 설정 팝업이 열려 있으면 닫는다
+      const ym = p.querySelector('.ytp-settings-menu');
+      if (ym && ym.style.display !== 'none' && ym.offsetParent) { const g = p.querySelector('.ytp-settings-button'); if (g) g.click(); }
       loadManualOffset();
-      panel._refresh();
+      panel._go('main');
       panel._lock(Pass.cached());
       unlocked(false).catch(() => {});
-      if (panel._vid !== vs.vid) {
-        panel._vid = vs.vid;
-        panel.querySelector('input').value = '';
-        panel._search(''); // 영상 제목으로 먼저 검색해 후보를 보여 준다
-      }
-      setTimeout(() => { try { panel.querySelector('input').focus(); } catch (e) { /* 무시 */ } }, 0);
     }
+    const gb = p.querySelector('.ykpron-gear');
+    if (gb) gb.setAttribute('aria-expanded', String(open));
   }
+
+  // 팝업 바깥을 누르면 닫는다 (유튜브 설정 팝업처럼)
+  document.addEventListener('mousedown', (e) => {
+    if (!panel || panel.style.display !== 'block') return;
+    if (panel.contains(e.target) || (e.target.closest && e.target.closest('.ykpron-gear, .ykpron-menuitem, .ykpron-mi-mr, .ykpron-mi-sc'))) return;
+    panel.style.display = 'none';
+    const gb = document.querySelector('.ykpron-gear');
+    if (gb) gb.setAttribute('aria-expanded', 'false');
+  }, true);
 
   function applyPkg(pkg) {
     vs.lyr = { status: 'ready', pkg, matcher: globalThis.YKMatch.createMatcher(pkg.lines), lastText: '', lastMatch: null, retryAt: 0 };
@@ -1134,7 +1244,7 @@
     renderSing(p);
     if (vid) {
       refreshInfo();
-      if (panel && panel.style.display === 'block') panel._refresh();
+      if (panel && panel.style.display === 'block') { panel._refresh(); panel._place(); }
     }
     if (!settings.subsOn) return hide(); // 노래 발음·가사 자막이 꺼져 있음 (유튜브 자막은 그대로)
     // 광고 중에는 광고 자막을 무시
