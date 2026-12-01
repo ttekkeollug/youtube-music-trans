@@ -166,5 +166,8 @@
 - 발음은 규칙 기반이라 실제 노래 발음과 조금 다를 수 있습니다.
 - 영어 발음 데이터: CMU Pronouncing Dictionary (npm `cmu-pronouncing-dictionary`, ISC 라이선스 — `data/LICENSE-cmu-pronouncing-dictionary.txt`)
 
+## 개인정보처리방침
+[PRIVACY.md](PRIVACY.md)
+
 ## ☕ 개발자 커피랑 토큰 사주기
 마음에 드셨다면 [여기](https://chzzk.naver.com/live/61fd47147848ac0035788e31fe000090/chat?studio=true)에서 후원해 주세요. 큰 힘이 됩니다!
