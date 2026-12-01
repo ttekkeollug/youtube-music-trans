@@ -140,3 +140,18 @@
 .ykpron-panel-links { display: flex; flex-wrap: wrap; gap: 5px; margin: 4px 0; }
 .ykpron-panel-links a { color: #fff; background: rgba(160,138,232,.35); border-radius: 999px; padding: 3px 9px; text-decoration: none; font-size: 12px; }
 .ykpron-panel-links a:hover { background: rgba(160,138,232,.6); }
+/* 고르는 목록 (곡 끝 점수 확인 시간) */
+.ykpron-mlist { padding: 0 0 4px; }
+.ykpron-mhint-top { margin: 0 14px 6px; }
+.ykpron-mopt { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 14px; cursor: pointer; color: #eee; outline: none; }
+.ykpron-mopt:hover, .ykpron-mopt:focus-visible { background: rgba(255,255,255,.1); }
+.ykpron-mopt-check { width: 20px; height: 20px; visibility: hidden; color: #fff; }
+.ykpron-mopt.selected .ykpron-mopt-check { visibility: visible; }
+.ykpron-mopt.selected { font-weight: 500; color: #fff; }
+/* 곡 끝 점수 카드의 버튼 */
+.ykpron-result { inset: auto; top: 50%; left: 50%; translate: -50% -50%; margin: 0; height: auto; min-height: 190px; padding: 16px 0; box-sizing: border-box; }
+.ykpron-result-btns { display: flex; gap: 8px; margin-top: 10px; }
+.ykpron-result-btn { padding: 7px 16px; border: 0; border-radius: 18px; background: rgba(255,255,255,.25); color: #fff; font: 600 13px Roboto, "Noto Sans KR", sans-serif; cursor: pointer; }
+.ykpron-result-btn:hover { background: rgba(255,255,255,.38); }
+.ykpron-result-btn.primary { background: #fff; color: #5b4bb8; }
+.ykpron-result-btn.primary:hover { background: #f1edff; }

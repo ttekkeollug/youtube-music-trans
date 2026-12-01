@@ -7,6 +7,7 @@
     enabled: true, showPron: true, showTrans: false, lyricsMode: true, showOrig: true,
     origFallback: true, noCapMode: true, noCapAsr: true, scale: 0.85, color: '#ffe066',
     subsOn: true, // 플레이어의 '노래 발음·가사 자막' 버튼 상태 (유튜브 자막 버튼과 별개)
+    scorePause: 5, // 노래방 모드: 곡이 끝나면 다음 곡 전에 점수를 보여 주며 멈추는 시간(초). 0=멈추지 않음, -1=직접 넘길 때까지
   };
   const settings = { ...DEFAULTS };
   const RE_HANGUL = /[가-힣]/;
@@ -74,7 +75,7 @@
   function refreshInfo() {
     const now = Date.now();
     if (vs.info && vs.info.videoId === vs.vid && now - vs.infoAt < 3000) return;
-    if (now - vs.infoAt < 1000) return;
+    if (now - vs.infoAt < (vs.info && vs.info.videoId === vs.vid ? 1000 : 300)) return;
     vs.infoAt = now;
     const mine = vs;
     ask('info').then((i) => {
@@ -212,6 +213,23 @@
     return lyr;
   }
 
+  // ── 다음 곡 가사 미리 준비: 지금 곡을 15초 이상 들으면 다음 곡(재생목록·자동재생)의 가사를 미리 찾아 둔다 ──
+  // 백그라운드가 영상별로 저장해 두므로, 다음 곡으로 넘어가면 기다리지 않고 바로 표시된다.
+  const prefetched = new Set();
+  function prefetchNext(p) {
+    if (!vs.vid || vs.prefetch || !alive) return;
+    const v = p.querySelector('video');
+    if (!v || v.paused || v.currentTime < 15 || p.classList.contains('ad-showing')) return;
+    vs.prefetch = true;
+    const mine = vs;
+    ask('next', 6000).then((n) => {
+      if (!n || !n.videoId || n.videoId === mine.vid || n.isLive || prefetched.has(n.videoId)) return;
+      if (n.duration > 1200) return; // 20분 넘는 영상(믹스·라이브 다시보기)은 노래 한 곡이 아니다
+      prefetched.add(n.videoId);
+      try { chrome.runtime.sendMessage({ type: 'lyrics', videoId: n.videoId, title: n.title, channel: n.author, duration: n.duration }, () => void chrome.runtime.lastError); } catch (e) { /* 무시 */ }
+    });
+  }
+
   // ── 원어 자막 트랙 (한국어 자막만 보일 때·자막이 꺼져 있을 때 사용) ──
   function ensureOrig(forced) {
     // 다른 트랙이 필요해지면(자막을 바꿈 등) 새로 받는다
@@ -336,16 +354,17 @@
     let off = st.matcher && st.matcher.learnedOffset();
     if (off == null) {
       const a = ensureAlign(pkg);
-      if (a.status === 'running') return null;
       const i = vs.info;
       const durOk = pkg.duration && i && i.duration && Math.abs(pkg.duration - i.duration) <= 25;
+      // 싱크 계산 중: 곡 길이가 맞으면(원곡 그대로일 가능성이 큼) 기다리지 않고 바로 표시, 계산이 끝나면 보정
+      if (a.status === 'running' && !(durOk && !pkg.weak) && !pkg.manual) return null;
       if (sungInKoreanButForeignLyrics(pkg)) return null;
       // 번역한 제목으로 찾은 가사(근거 약함)는 곡 길이까지 맞아야 사용
       if (!pkg.manual && !a.confident && pkg.weak && !durOk) return null;
       // 음악 영상이거나 직접 고른 가사면 싱크 확인이 안 돼도 표시(싱크는 Alt+, / Alt+. 로 조정)
       const music = i && i.category === 'Music';
       if (!a.confident && !durOk && !pkg.manual && !music) return null;
-      off = a.confident ? a.offset : 0;
+      off = a.status === 'done' && a.confident ? a.offset : 0;
     }
     loadManualOffset();
     const idx = T.lineAtTime(pkg.lines, now, off + vs.manualOffset);
@@ -784,6 +803,14 @@
   async function unlocked(force) {
     const s = await Pass.check(force);
     if (panel && panel._lock) panel._lock(s);
+    // 다시 확인했더니 조건이 깨졌으면(구독 취소·로그아웃) 켜져 있던 기능도 끈다
+    if (!s.ok && (Sing.isMR() || Sing.isScoring())) {
+      const p = findPlayer();
+      const v = p && p.querySelector('video');
+      if (v && Sing.isMR()) await Sing.setMR(v, false);
+      if (Sing.isScoring()) Sing.stopScore();
+      if (p) showToast(p, '🔒 구독 조건이 바뀌어 MR·노래방 모드를 껐어요.', 3500);
+    }
     return s.ok;
   }
 
@@ -813,10 +840,7 @@
       const r = await Sing.startScore(v);
       if (!r.ok) { box.checked = false; showToast(p, r.error, 5000); return; }
       scoreVid = vs.vid;
-      if (!endedHooked.has(v)) {
-        endedHooked.add(v);
-        v.addEventListener('ended', () => { if (Sing.isScoring()) showResult(findPlayer(), Sing.takeResult()); });
-      }
+      hookEnd(v);
       showToast(p, '🎤 마이크 점수 시작! 노래를 따라 불러 보세요 (이어폰 권장)', 3000);
     } else {
       showResult(p, Sing.stopScore());
@@ -824,7 +848,10 @@
     schedule();
   }
 
+  let passCheckAt = 0;
   function renderSing(p) {
+    if (Sing.isScoring()) { const cv = p.querySelector('video'); if (cv) { hookEnd(cv); checkEndGate(cv); } }
+    if ((Sing.isMR() || Sing.isScoring()) && Date.now() - passCheckAt > 60e3) { passCheckAt = Date.now(); unlocked(false).catch(() => {}); }
     const st = Sing.isScoring() ? Sing.live() : null;
     if (!st) { if (singBox) singBox.style.display = 'none'; return; }
     if (vs.vid !== scoreVid) { // 다음 영상으로 넘어가면 이전 곡 결과를 보여 주고 새로 센다
@@ -851,32 +878,93 @@
     singBox.children[2].firstChild.style.width = Math.round(st.level * 100) + '%';
   }
 
-  function showResult(p, res) {
-    if (!p || !res || (res.score == null && res.seconds < 15)) return;
+  // ── 곡 끝 점수 확인: 노래방 모드면 곡이 끝나기 직전에 멈추고 점수를 보여 준 뒤 다음 곡으로 ──
+  const endGate = { vid: '', timer: 0, tick: 0, video: null };
+  function pauseLabel(sec) { return sec === 0 ? '멈추지 않음' : sec < 0 ? '직접 넘길 때까지' : sec + '초'; }
+
+  function hookEnd(v) {
+    if (endedHooked.has(v)) return;
+    endedHooked.add(v);
+    v.addEventListener('timeupdate', () => checkEndGate(v));
+    v.addEventListener('ended', () => {
+      // 멈춤 없이 끝난 경우(설정 0초, 또는 너무 빨리 끝남)에도 결과는 보여 준다
+      if (Sing.isScoring() && endGate.vid !== vs.vid) { endGate.vid = vs.vid; showResult(findPlayer(), Sing.takeResult()); }
+    });
+    v.addEventListener('play', () => { if (endGate.timer || endGate.tick || (resultBox && resultBox._gate && resultBox.style.display !== 'none')) clearGate(true); });
+    v.addEventListener('seeking', () => { if ((endGate.timer || endGate.tick) && v.duration - v.currentTime > 2) { clearGate(false); hideResult(); } });
+  }
+
+  function checkEndGate(v) {
+    if (!Sing.isScoring() || !settings.scorePause || endGate.vid === vs.vid) return;
+    const p = v.closest('.html5-video-player');
+    if (!p || p.classList.contains('ad-showing') || v.paused || v.seeking) return;
+    const d = v.duration;
+    if (!isFinite(d) || d < 30) return;
+    const left = d - v.currentTime;
+    if (left > 0.9 || left <= 0) return;
+    endGate.vid = vs.vid;
+    v.pause();
+    const res = Sing.takeResult();
+    const wait = settings.scorePause;
+    const go = () => { clearGate(true); try { v.play(); } catch (e) { /* 무시 */ } };
+    showResult(p, res, { countdown: wait, onNext: go, onStay: () => { clearGate(false); } });
+    if (wait > 0) endGate.timer = setTimeout(go, wait * 1000);
+  }
+
+  function clearGate(closeCard) {
+    clearTimeout(endGate.timer); clearInterval(endGate.tick);
+    endGate.timer = 0; endGate.tick = 0;
+    if (closeCard) hideResult();
+  }
+  function hideResult() { if (resultBox) resultBox.style.display = 'none'; }
+
+  function showResult(p, res, opt = {}) {
+    if (!p || !res) return;
+    // 곡 끝 일시정지(opt.onNext)일 때는 점수가 없어도 카드를 보여 준다 (멈춘 이유와 남은 시간 안내)
+    if (!opt.onNext && res.score == null && res.seconds < 15) return;
     if (!resultBox || resultBox.parentNode !== p) {
       if (resultBox) resultBox.remove();
-      resultBox = document.createElement('div');
-      resultBox.className = 'ykpron-result';
-      resultBox.addEventListener('click', (e) => { e.stopPropagation(); resultBox.style.display = 'none'; });
+      resultBox = el('div', 'ykpron-result');
+      resultBox.addEventListener('click', (e) => { e.stopPropagation(); if (resultBox._onBg) resultBox._onBg(); else hideResult(); });
+      for (const t of ['mousedown', 'mouseup', 'dblclick']) resultBox.addEventListener(t, (e) => e.stopPropagation());
       p.appendChild(resultBox);
     }
     resultBox.textContent = '';
-    const big = document.createElement('div');
-    big.className = 'ykpron-result-score';
-    big.textContent = res.score == null ? '?' : String(res.score);
-    const unit = document.createElement('span');
-    unit.textContent = '점';
-    big.appendChild(unit);
-    const msg = document.createElement('div');
-    msg.className = 'ykpron-result-msg';
-    msg.textContent = Sing.comment(res.score, res.presence);
-    const sub = document.createElement('div');
-    sub.className = 'ykpron-result-sub';
-    sub.textContent = '스텔 커버곡 유튜브 노래방 · 눌러서 닫기';
-    resultBox.append(big, msg, sub);
-    resultBox.style.display = 'flex';
+    const big = el('div', 'ykpron-result-score', res.score == null ? '?' : String(res.score));
+    big.appendChild(el('span', '', '점'));
+    const msg = el('div', 'ykpron-result-msg', Sing.comment(res.score, res.presence, res.seconds));
+    resultBox.append(big, msg);
     clearTimeout(resultTimer);
-    resultTimer = setTimeout(() => { if (resultBox) resultBox.style.display = 'none'; }, 15000);
+    clearInterval(endGate.tick);
+    if (opt.onNext) {
+      // 다음 곡까지 남은 시간 + 바로 넘기기 / 멈춰 두기
+      const sub = el('div', 'ykpron-result-sub');
+      const btns = el('div', 'ykpron-result-btns');
+      const next = el('button', 'ykpron-result-btn primary', '다음 곡 ▶');
+      next.type = 'button';
+      next.addEventListener('click', (e) => { e.stopPropagation(); opt.onNext(); });
+      const stay = el('button', 'ykpron-result-btn', '멈춰 두기');
+      stay.type = 'button';
+      btns.append(next);
+      if (opt.countdown > 0) btns.append(stay);
+      let left = opt.countdown;
+      const draw = () => { sub.textContent = left > 0 ? `${left}초 뒤 다음 곡으로 넘어가요` : '준비되면 다음 곡을 눌러 주세요'; };
+      draw();
+      if (left > 0) endGate.tick = setInterval(() => { left = Math.max(0, left - 1); draw(); }, 1000);
+      stay.addEventListener('click', (e) => {
+        e.stopPropagation(); opt.onStay(); stay.remove();
+        sub.textContent = '멈춰 두었어요 · 다음 곡을 누르거나 재생하면 넘어가요';
+      });
+      resultBox._onBg = null; // 바깥 부분을 눌러도 닫히지 않게 (버튼으로만)
+      resultBox._gate = true;
+      resultBox.append(sub, btns);
+    } else {
+      resultBox._gate = false;
+      resultBox.append(el('div', 'ykpron-result-sub', '스텔 커버곡 유튜브 노래방 · 눌러서 닫기'));
+      resultBox._onBg = hideResult;
+      resultTimer = setTimeout(hideResult, 15000);
+    }
+    resultBox.style.display = 'flex';
   }
 
   // ── 전용 설정 팝업 (유튜브 설정 팝업과 같은 모양) ──
@@ -892,6 +980,8 @@
     lock: 'M18 8h-1V6A5 5 0 0 0 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6a3.1 3.1 0 0 1 6.2 0v2z',
     gear: 'M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6a3.6 3.6 0 1 1 0-7.2 3.6 3.6 0 0 1 0 7.2z',
     back: 'M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z',
+    hourglass: 'M6 2v6h.01L6 8.01 10 12l-4 4 .01.01H6V22h12v-5.99h-.01L18 16l-4-4 4-3.99-.01-.01H18V2H6zm10 14.5V20H8v-3.5l4-4 4 4zm-4-5-4-4V4h8v3.5l-4 4z',
+    check: 'M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z',
   };
   function svg(name, size = 24) {
     const s = document.createElementNS(SVG_NS, 'svg');
@@ -993,6 +1083,8 @@
       item('mr', 'MR 모드', { toggle: kara(toggleMR, () => Sing.isMR()), isOn: () => Sing.isMR(), locked: isLocked }),
       item('mic', '노래방 모드', { toggle: kara(toggleScore, () => Sing.isScoring()), isOn: () => Sing.isScoring(), locked: isLocked }),
     );
+    const pauseItem = item('hourglass', '곡 끝 점수 확인', { page: 'pause' });
+    main.append(pauseItem);
     const syncItem = item('sync', '가사 싱크', { page: 'sync' });
     const searchItem = item('search', '가사 찾기', { page: 'search' });
     const lockItem = item('lock', '노래방 잠금', { page: 'lock' });
@@ -1041,6 +1133,23 @@
     const clear = el('button', 'ykpron-mbtn ykpron-mbtn-wide', '이 영상 가사 끄기');
     clear.type = 'button';
     searchBody.append(status, form, list, clear);
+
+    // 곡 끝 점수 확인 시간 (유튜브 '재생 속도'처럼 고르는 목록)
+    const pauseBody = subPage('pause', '곡 끝 점수 확인');
+    pauseBody.classList.add('ykpron-mlist');
+    pauseBody.appendChild(el('div', 'ykpron-mhint ykpron-mhint-top', '노래방 모드에서 곡이 끝나면 다음 곡으로 넘어가기 전에 멈추고 점수를 보여 줘요.'));
+    const pauseOpts = [];
+    for (const sec of [0, 3, 5, 10, 15, 30, -1]) {
+      const o = el('div', 'ykpron-mopt');
+      o.tabIndex = 0;
+      const ck = el('span', 'ykpron-mopt-check');
+      ck.appendChild(svg('check', 20));
+      o.append(ck, el('span', '', pauseLabel(sec)));
+      o.addEventListener('click', () => { saveSetting('scorePause', sec); root._refresh(); go('main'); });
+      o._sec = sec;
+      pauseOpts.push(o);
+      pauseBody.appendChild(o);
+    }
 
     // 잠금
     const lockBody = subPage('lock', '노래방 잠금');
@@ -1147,6 +1256,8 @@
       const total = (vs.align.offset || 0) + vs.manualOffset;
       const m = `${vs.manualOffset >= 0 ? '+' : ''}${vs.manualOffset.toFixed(1)}초`;
       syncItem._val.textContent = m;
+      pauseItem._val.textContent = pauseLabel(settings.scorePause);
+      for (const o of pauseOpts) o.classList.toggle('selected', o._sec === settings.scorePause);
       syncLabel.textContent = `수동 조정 ${m}` + (vs.align.confident ? ` · 자동 ${vs.align.offset.toFixed(1)}초 · 합계 ${total.toFixed(1)}초` : '');
       const l = vs.lyr;
       searchItem._val.textContent = l.status === 'ready' ? (l.pkg.manual ? '직접 선택' : '찾음') : l.status === 'loading' ? '찾는 중' : l.status === 'none' ? '못 찾음' : '';
@@ -1237,6 +1348,8 @@
     const vid = currentVideoId();
     if (vid !== vs.vid) {
       vs = newVideoState(vid);
+      lastCaptionAt = 0; // 이전 곡의 자막 기록 때문에 새 곡에서 기다리지 않게
+      lastRender = '';
       if (panel) panel.style.display = 'none';
     }
     ensureButton(p);
@@ -1244,6 +1357,7 @@
     renderSing(p);
     if (vid) {
       refreshInfo();
+      if (settings.subsOn) prefetchNext(p);
       if (panel && panel.style.display === 'block') { panel._refresh(); panel._place(); }
     }
     if (!settings.subsOn) return hide(); // 노래 발음·가사 자막이 꺼져 있음 (유튜브 자막은 그대로)

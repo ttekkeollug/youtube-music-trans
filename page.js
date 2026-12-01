@@ -115,10 +115,34 @@
     return priming;
   }
 
+  // 다음에 재생될 영상(플레이어의 '다음' 버튼 = 재생목록 다음 곡 또는 자동재생 곡)의 정보
+  // 지금 곡을 듣는 동안 다음 곡 가사를 미리 준비하는 데 쓴다
+  async function next() {
+    const p = getPlayer();
+    const nb = p && p.querySelector('.ytp-next-button');
+    const href = nb && nb.getAttribute('href');
+    if (!href) return null;
+    const videoId = new URL(href, location.href).searchParams.get('v');
+    if (!videoId) return null;
+    const cfg = window.ytcfg && window.ytcfg.get && window.ytcfg.get('INNERTUBE_CONTEXT');
+    if (!cfg) return null;
+    const r = await origFetch.call(window, '/youtubei/v1/player?prettyPrint=false', {
+      method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ context: cfg, videoId }),
+    });
+    if (!r.ok) return null;
+    const j = await r.json();
+    const vd = j && j.videoDetails;
+    if (!vd || vd.videoId !== videoId) return null;
+    const mf = j.microformat && j.microformat.playerMicroformatRenderer;
+    return { videoId, title: vd.title || '', author: vd.author || '', duration: Number(vd.lengthSeconds) || 0, isLive: !!vd.isLive, category: (mf && mf.category) || '' };
+  }
+
   window.addEventListener('message', (e) => {
     if (e.source !== window || !e.data || e.data.source !== 'ykp-iso') return;
     const { id, type } = e.data;
     if (type === 'info') post({ type: 'reply', id, data: info() });
+    else if (type === 'next') next().then((d) => post({ type: 'reply', id, data: d }), () => post({ type: 'reply', id, data: null }));
     else if (type === 'prime') prime().then((u) => post({ type: 'reply', id, data: u }), () => post({ type: 'reply', id, data: null }));
   });
 })();
