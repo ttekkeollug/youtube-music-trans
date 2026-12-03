@@ -12,6 +12,7 @@
     aiConsent: false, // AI 모델(약 180MB) 내려받기에 동의했는지
     micId: '', micLabel: '', // 노래방 모드에서 쓸 마이크 ('' = 기본 마이크)
     shortcuts: {}, // 사용자가 바꾼 단축키 (동작 → 'Alt+KeyS' 형식, ''=끔). 비어 있으면 기본값
+    showOnoff: true, // 자막 버튼 옆 켜기/끄기 버튼을 보일지
     masterKeep: null, // 켜기/끄기 버튼으로 끄기 전에 켜져 있던 기능
     scorePause: 5, // 노래방 모드: 곡이 끝나면 다음 곡 전에 점수를 보여 주며 멈추는 시간(초). 0=멈추지 않음, -1=직접 넘길 때까지
   };
@@ -635,7 +636,8 @@
     const parent = cc ? cc.parentNode : right;
     if (!parent) return;
     let tb = p.querySelector('.ykpron-onoff');
-    if (!tb) {
+    if (settings.showOnoff === false) { if (tb) tb.remove(); tb = null; }
+    else if (!tb) {
       tb = document.createElement('button');
       tb.className = 'ytp-button ykpron-onoff';
       tb.setAttribute('aria-pressed', 'false');
@@ -654,10 +656,11 @@
       gb.addEventListener('click', (e) => { e.stopPropagation(); togglePanel(p); });
     }
     // 순서: CC → 켜기/끄기 → 설정 (유튜브가 컨트롤을 다시 그려도 맞춘다)
-    const anchor = cc || null;
-    const want1 = anchor ? anchor.nextSibling : parent.firstChild;
-    if (tb.parentNode !== parent || (want1 !== tb)) parent.insertBefore(tb, want1);
-    if (tb.nextSibling !== gb) parent.insertBefore(gb, tb.nextSibling);
+    const want1 = cc ? cc.nextSibling : parent.firstChild;
+    const first = tb || gb;
+    if (first.parentNode !== parent || want1 !== first) parent.insertBefore(first, want1);
+    if (tb && tb.nextSibling !== gb) parent.insertBefore(gb, tb.nextSibling);
+    if (!tb) return;
     // 켜진 기능이 하나라도 있으면 유튜브 자막 버튼처럼 밑줄 표시
     const on = String(anyOn());
     if (tb.getAttribute('data-on') !== on) {
@@ -1221,7 +1224,8 @@
     coffee.target = '_blank';
     coffee.rel = 'noopener';
     { const ic = el('div', 'ykpron-mi-icon'); ic.appendChild(svg('cafe')); coffee.append(ic, el('div', 'ykpron-mi-label', '개발자 커피랑 토큰 사주기'), el('div', 'ykpron-mi-content', '☕ ↗')); }
-    main.append(el('div', 'ykpron-mi-sep'), syncItem, searchItem, lockItem, el('div', 'ykpron-mi-sep'), keysItem, coffee);
+    const onoffItem = item('subs', '자막 옆 켜기/끄기 버튼', { toggle: (it) => { saveSetting('showOnoff', settings.showOnoff === false); showToast(p, settings.showOnoff ? '켜기/끄기 버튼을 보여요' : '켜기/끄기 버튼을 숨겼어요 · 이 설정 버튼은 그대로 남아요', 2600); it._sync(); }, isOn: () => settings.showOnoff !== false });
+    main.append(el('div', 'ykpron-mi-sep'), syncItem, searchItem, lockItem, el('div', 'ykpron-mi-sep'), onoffItem, keysItem, coffee);
     pages.main = main;
 
     // 하위 화면 공통: 머리글(뒤로)
