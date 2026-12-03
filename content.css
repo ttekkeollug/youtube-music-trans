@@ -76,10 +76,10 @@
 .ykpron-mi-locked .ytp-menuitem-label { opacity: .6; }
 
 /* 전용 설정 버튼: 자막(CC) 버튼 모양 + 로고 느낌의 별과 궤도 */
-.ykpron-gear { position: relative; display: inline-flex !important; align-items: center; justify-content: center; vertical-align: top; }
-.ykpron-gear .ykpron-logo { width: 36px; height: 36px; max-width: 100%; max-height: 100%; }
-.ykpron-gear .ykpron-logo-star { transform-origin: 12px 12px; transition: transform .25s; }
-.ykpron-gear:hover .ykpron-logo-star, .ykpron-gear[aria-expanded="true"] .ykpron-logo-star { transform: scale(1.18); }
+.ykpron-gear, .ykpron-onoff { position: relative; display: inline-flex !important; align-items: center; justify-content: center; vertical-align: top; }
+.ykpron-gear .ykpron-logo, .ykpron-onoff .ykpron-logo { width: 36px; height: 36px; max-width: 100%; max-height: 100%; }
+.ykpron-gear .ykpron-logo-star, .ykpron-onoff .ykpron-logo-star { transform-origin: 12px 12px; transition: transform .25s; }
+.ykpron-onoff:hover .ykpron-logo-star, .ykpron-gear:hover .ykpron-logo-star, .ykpron-gear[aria-expanded="true"] .ykpron-logo-star { transform: scale(1.18); }
 .ykpron-gear[aria-expanded="true"] .ykpron-logo-orbit { stroke: #fff; stroke-opacity: 1; }
 
 /* 전용 설정 팝업: 유튜브 설정 팝업과 같은 모양 */
@@ -155,7 +155,7 @@
 .ykpron-mprog { height: 4px; border-radius: 2px; background: rgba(255,255,255,.2); overflow: hidden; margin-bottom: 6px; }
 .ykpron-mprog i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #9aa3ff, #f0b3dc); }
 
-.ykpron-gear[data-on="true"]::after {
+.ykpron-onoff[data-on="true"]::after {
   content: ""; position: absolute; left: 50%; bottom: 22%; width: 22px; height: 3px;
   margin-left: -11px; border-radius: 3px; background: linear-gradient(90deg, #9aa3ff, #f0b3dc);
 }
@@ -170,3 +170,8 @@
 .ykpron-mi-link { text-decoration: none; color: inherit; }
 .ykpron-mi-link .ykpron-mi-label { color: #ffe9b3; }
 .ykpron-menu.more-below { -webkit-mask-image: linear-gradient(#000 calc(100% - 36px), rgba(0,0,0,.25)); mask-image: linear-gradient(#000 calc(100% - 36px), rgba(0,0,0,.25)); }
+
+/* 설정 버튼: 열리면 유튜브 톱니처럼 살짝 돈다 · 꺼져 있을 땐 켜기/끄기 버튼 별을 흐리게 */
+.ykpron-gear .ykpron-gear-teeth { transform-origin: 12px 12px; transition: transform .3s; }
+.ykpron-gear[aria-expanded="true"] .ykpron-gear-teeth { transform: rotate(30deg); }
+.ykpron-onoff[data-on="false"] .ykpron-logo-star { opacity: .55; }

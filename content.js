@@ -12,6 +12,7 @@
     aiConsent: false, // AI 모델(약 180MB) 내려받기에 동의했는지
     micId: '', micLabel: '', // 노래방 모드에서 쓸 마이크 ('' = 기본 마이크)
     shortcuts: {}, // 사용자가 바꾼 단축키 (동작 → 'Alt+KeyS' 형식, ''=끔). 비어 있으면 기본값
+    masterKeep: null, // 켜기/끄기 버튼으로 끄기 전에 켜져 있던 기능
     scorePause: 5, // 노래방 모드: 곡이 끝나면 다음 곡 전에 점수를 보여 주며 멈추는 시간(초). 0=멈추지 않음, -1=직접 넘길 때까지
   };
   const settings = { ...DEFAULTS };
@@ -625,36 +626,89 @@
     schedule();
   }
 
-  // 유튜브 자막(CC) 버튼 바로 옆에 '노래 발음·가사 자막' 전용 버튼
+  // 유튜브 자막(CC) 버튼 바로 옆: [켜기/끄기 버튼(자막 버튼 모양 로고)] [설정 버튼(톱니 모양 로고)]
   function ensureButton(p) {
-    // 예전 버전의 '가' 버튼들은 정리 (자막 켜고 끄기는 로고 버튼 팝업의 첫 스위치로)
+    // 예전 버전의 '가' 버튼들은 정리
     for (const old of p.querySelectorAll('.ykpron-btn, .ykpron-cc')) old.remove();
-    // 유튜브 자막(CC) 버튼 바로 옆: 자막 버튼 모양 + 별·궤도 로고 → 누르면 유튜브 설정 팝업 모양의 설정창
+    const cc = p.querySelector('.ytp-subtitles-button');
+    const right = p.querySelector('.ytp-right-controls');
+    const parent = cc ? cc.parentNode : right;
+    if (!parent) return;
+    let tb = p.querySelector('.ykpron-onoff');
+    if (!tb) {
+      tb = document.createElement('button');
+      tb.className = 'ytp-button ykpron-onoff';
+      tb.setAttribute('aria-pressed', 'false');
+      tb.appendChild(logoIcon());
+      tb.addEventListener('click', (e) => { e.stopPropagation(); toggleMaster(p); });
+    }
     let gb = p.querySelector('.ykpron-gear');
     if (!gb) {
-      const cc = p.querySelector('.ytp-subtitles-button');
-      const right = p.querySelector('.ytp-right-controls');
-      const parent = cc ? cc.parentNode : right;
-      if (!parent) return;
       gb = document.createElement('button');
       gb.className = 'ytp-button ykpron-gear';
       gb.setAttribute('aria-haspopup', 'true');
       gb.setAttribute('aria-expanded', 'false');
       gb.setAttribute('aria-label', '노래 발음·가사 설정');
-      gb.appendChild(logoIcon());
+      gb.title = '노래 발음·가사 설정 (스텔 커버곡 유튜브 노래방)';
+      gb.appendChild(gearIcon());
       gb.addEventListener('click', (e) => { e.stopPropagation(); togglePanel(p); });
-      if (cc && cc.nextSibling) parent.insertBefore(gb, cc.nextSibling);
-      else if (cc) parent.appendChild(gb);
-      else parent.insertBefore(gb, parent.firstChild);
     }
-    // 발음 자막이 켜져 있으면 유튜브 자막 버튼처럼 밑줄 표시
-    const on = String(!!settings.subsOn);
-    if (gb.getAttribute('data-on') !== on) {
-      gb.setAttribute('data-on', on);
-      gb.title = `노래 발음·가사 설정 · 발음 자막 ${on === 'true' ? '켜짐' : '꺼짐'} (스텔 커버곡 유튜브 노래방)`;
+    // 순서: CC → 켜기/끄기 → 설정 (유튜브가 컨트롤을 다시 그려도 맞춘다)
+    const anchor = cc || null;
+    const want1 = anchor ? anchor.nextSibling : parent.firstChild;
+    if (tb.parentNode !== parent || (want1 !== tb)) parent.insertBefore(tb, want1);
+    if (tb.nextSibling !== gb) parent.insertBefore(gb, tb.nextSibling);
+    // 켜진 기능이 하나라도 있으면 유튜브 자막 버튼처럼 밑줄 표시
+    const on = String(anyOn());
+    if (tb.getAttribute('data-on') !== on) {
+      tb.setAttribute('data-on', on);
+      tb.setAttribute('aria-pressed', on);
+      const label = on === 'true' ? '노래방 기능 끄기' : '노래방 기능 켜기';
+      tb.setAttribute('aria-label', label);
+      tb.title = `${label} (스텔 커버곡 유튜브 노래방)`;
     }
   }
 
+  // 켜기/끄기 버튼: 지금 켜져 있는 기능(발음 자막 · MR · 노래방)을 한 번에 끄고, 다시 누르면 그대로 되살린다
+  const anyOn = () => !!settings.subsOn || Sing.isMR() || Sing.isScoring();
+  let masterBusy = false;
+  async function toggleMaster(p) {
+    if (masterBusy) return;
+    masterBusy = true;
+    try {
+      if (anyOn()) {
+        const keep = { subs: !!settings.subsOn, mr: Sing.isMR(), score: Sing.isScoring() };
+        saveSetting('masterKeep', keep);
+        if (keep.score) await toggleScore(p, false, { checked: false });
+        if (keep.mr) await toggleMR(p, false, { checked: false });
+        if (keep.subs) saveSetting('subsOn', false);
+        showToast(p, '노래방 기능을 모두 껐어요 · 다시 누르면 그대로 켜져요', 2400);
+      } else {
+        const k = Object.assign({ subs: false, mr: false, score: false }, settings.masterKeep || {});
+        if (!k.subs && !k.mr && !k.score) k.subs = true;
+        if (k.subs) saveSetting('subsOn', true);
+        if (k.mr) await toggleMR(p, true, { checked: true }); // 클릭 직후라 오디오를 깨울 수 있다
+        if (k.score) await toggleScore(p, true, { checked: true });
+        const names = [settings.subsOn && '발음 자막', Sing.isMR() && 'MR 모드', Sing.isScoring() && '노래방 모드'].filter(Boolean);
+        if (names.length) showToast(p, `켜짐: ${names.join(' · ')}`, 2400);
+      }
+    } finally {
+      masterBusy = false;
+      lastRender = '';
+      if (panel && panel.style.display === 'block' && panel._refresh) panel._refresh();
+      schedule();
+    }
+  }
+
+  // 유튜브 자체 설정(톱니) 팝업만 찾는다 — 다른 확장 프로그램이 같은 모양으로 만든 설정창은 제외
+  function ytSettingsMenu(p) {
+    const btn = p.querySelector('.ytp-settings-button');
+    const id = btn && btn.getAttribute('aria-controls');
+    let m = id ? document.getElementById(id) : null;
+    if (m && (!p.contains(m) || !m.classList.contains('ytp-settings-menu'))) m = null;
+    if (!m) m = [...p.querySelectorAll('.ytp-settings-menu')].find((x) => [...x.classList].every((c) => c.startsWith('ytp-'))) || null;
+    return m;
+  }
 
   // 설정 팝업의 MR 모드 / 노래방 켜고 끄기 항목 (유튜브 기본 토글 모양)
   function karaMenuItem(p, panelMenu, cls, iconText, labelText, isOn, toggle) {
@@ -705,7 +759,9 @@
 
   // 영상 설정(톱니바퀴) 팝업에 '노래 발음·가사' 항목 추가 → 누르면 전용 설정창
   function ensureSettingsItem(p) {
-    const menu = p.querySelector('.ytp-settings-menu');
+    const menu = ytSettingsMenu(p);
+    // 다른 확장 프로그램 설정창에 잘못 들어간 항목은 치운다
+    for (const x of p.querySelectorAll('.ykpron-menuitem, .ykpron-mi-mr, .ykpron-mi-sc')) if (!menu || !menu.contains(x)) x.remove();
     if (menu && (menu.style.display === 'none' || !menu.offsetParent)) menu._ykpChecked = false;
     if (!menu || menu.style.display === 'none' || !menu.offsetParent) return;
     const panelMenu = menu.querySelector('.ytp-panel .ytp-panel-menu');
@@ -1049,6 +1105,29 @@
       mk('ellipse', { cx: '12', cy: '12', rx: '6.6', ry: '2.4', transform: 'rotate(-22 12 12)', fill: 'none', stroke: '#e4defa', 'stroke-opacity': '.85', 'stroke-width': '1.1', class: 'ykpron-logo-orbit' }),
       mk('path', { d: 'M12 6.6 Q12.7 11.3 16.6 12 Q12.7 12.7 12 17.4 Q11.3 12.7 7.4 12 Q11.3 11.3 12 6.6Z', fill: 'url(#ykpron-logo-grad)', class: 'ykpron-logo-star' }),
       mk('circle', { cx: '17.6', cy: '9.6', r: '1.1', fill: '#fff' }));
+    return s;
+  }
+  // 설정 버튼: 유튜브 톱니 모양 + 같은 로고 색감(그라데이션 4성 별 · 궤도 · 작은 별)
+  function gearIcon() {
+    const mk = (tag, attrs) => { const e = document.createElementNS(SVG_NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
+    const s = mk('svg', { viewBox: '0 0 24 24', width: '100%', height: '100%', class: 'ykpron-logo ykpron-gearlogo' });
+    const defs = mk('defs', {});
+    const lg = mk('linearGradient', { id: 'ykpron-gear-grad', x1: '0', y1: '0', x2: '1', y2: '1' });
+    lg.append(mk('stop', { offset: '0', 'stop-color': '#9aa3ff' }), mk('stop', { offset: '.55', 'stop-color': '#b9a2f2' }), mk('stop', { offset: '1', 'stop-color': '#f0b3dc' }));
+    defs.appendChild(lg);
+    // 톱니 8개 (바깥 반지름 9.6, 안쪽 7.7)
+    const T = 8, ro = 9.6, ri = 7.7, pts = [];
+    for (let k = 0; k < T; k++) {
+      const a = (k / T) * Math.PI * 2, w = Math.PI / T;
+      for (const [ang, r] of [[a - w * 0.95, ri], [a - w * 0.5, ro], [a + w * 0.5, ro], [a + w * 0.95, ri]]) {
+        pts.push((12 + r * Math.cos(ang)).toFixed(2) + ',' + (12 + r * Math.sin(ang)).toFixed(2));
+      }
+    }
+    const teeth = mk('polygon', { points: pts.join(' '), fill: 'none', stroke: '#fff', 'stroke-width': '1.8', 'stroke-linejoin': 'round', class: 'ykpron-gear-teeth' });
+    s.append(defs, teeth,
+      mk('ellipse', { cx: '12', cy: '12', rx: '5.4', ry: '2', transform: 'rotate(-22 12 12)', fill: 'none', stroke: '#e4defa', 'stroke-opacity': '.85', 'stroke-width': '1', class: 'ykpron-logo-orbit' }),
+      mk('path', { d: 'M12 7.6 Q12.55 11.45 16.4 12 Q12.55 12.55 12 16.4 Q11.45 12.55 7.6 12 Q11.45 11.45 12 7.6Z', fill: 'url(#ykpron-gear-grad)', class: 'ykpron-logo-star' }),
+      mk('circle', { cx: '16.3', cy: '10.2', r: '.9', fill: '#fff' }));
     return s;
   }
   function el(tag, cls, text) {
@@ -1555,7 +1634,7 @@
     panel.style.display = open ? 'block' : 'none';
     if (open) {
       // 유튜브 설정 팝업이 열려 있으면 닫는다
-      const ym = p.querySelector('.ytp-settings-menu');
+      const ym = ytSettingsMenu(p);
       if (ym && ym.style.display !== 'none' && ym.offsetParent) { const g = p.querySelector('.ytp-settings-button'); if (g) g.click(); }
       loadManualOffset();
       panel._go('main');
@@ -1569,7 +1648,7 @@
   // 팝업 바깥을 누르면 닫는다 (유튜브 설정 팝업처럼)
   document.addEventListener('mousedown', (e) => {
     if (!panel || panel.style.display !== 'block') return;
-    if (panel.contains(e.target) || (e.target.closest && e.target.closest('.ykpron-gear, .ykpron-menuitem, .ykpron-mi-mr, .ykpron-mi-sc'))) return;
+    if (panel.contains(e.target) || (e.target.closest && e.target.closest('.ykpron-gear, .ykpron-onoff, .ykpron-menuitem, .ykpron-mi-mr, .ykpron-mi-sc'))) return;
     panel.style.display = 'none';
     const gb = document.querySelector('.ykpron-gear');
     if (gb) gb.setAttribute('aria-expanded', 'false');
@@ -1652,6 +1731,7 @@
   // ── 단축키 ──
   const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
   const SHORTCUTS = [
+    ['all', '노래방 기능 전체 켜기/끄기 (버튼과 같음)', ''],
     ['subs', '노래 발음·가사 자막 켜기/끄기', 'Alt+KeyS'],
     ['panel', '설정 팝업 열기/닫기', 'Alt+KeyO'],
     ['mr', 'MR 모드 켜기/끄기', 'Alt+KeyM'],
@@ -1701,6 +1781,7 @@
   async function runShortcut(id, p) {
     switch (id) {
       case 'subs': saveSetting('subsOn', !settings.subsOn); showToast(p, settings.subsOn ? '노래 발음·가사 자막 켜짐' : '노래 발음·가사 자막 꺼짐'); break;
+      case 'all': await toggleMaster(p); break;
       case 'panel': togglePanel(p); break;
       case 'mr': await toggleMR(p, !Sing.isMR(), { checked: !Sing.isMR() }); break;
       case 'score': await toggleScore(p, !Sing.isScoring(), { checked: !Sing.isScoring() }); break;
