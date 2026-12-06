@@ -192,3 +192,66 @@
 .ykpron-kslider:focus { outline: none; }
 .ykpron-kkeep { margin: 2px 0; }
 .ykpron-kkeep .ykpron-mi-label { padding-left: 16px; }
+/* 키 · 속도 · 구간 반복 */
+.ykpron-kpage { position: relative; }
+.ykpron-ktour { margin: 6px 12px 8px; padding: 10px 12px; border-radius: 12px; background: linear-gradient(135deg, rgba(154,163,255,.22), rgba(240,179,220,.18)); }
+.ykpron-ktour-head { display: flex; align-items: center; justify-content: space-between; font-size: 13px; font-weight: 700; color: #fff; }
+.ykpron-ktour-x { border: 0; background: transparent; color: #ddd; font-size: 14px; cursor: pointer; padding: 2px 4px; }
+.ykpron-ktour-btns { display: flex; justify-content: flex-end; align-items: center; gap: 10px; margin-top: 8px; }
+.ykpron-ktour-link { border: 0; background: transparent; color: #d9ccff; font-size: 12px; font-weight: 600; cursor: pointer; }
+.ykpron-ktour-go { border: 0; border-radius: 16px; padding: 6px 14px; background: linear-gradient(90deg, #9aa3ff, #f0b3dc); color: #1d1630; font-size: 12px; font-weight: 700; cursor: pointer; }
+.ykpron-ktempo { display: inline-flex; align-items: center; gap: 3px; margin-right: 2px; }
+.ykpron-ktempo-label { font-size: 12px; color: #bbb; }
+.ykpron-ktempo-val { border: 0; background: transparent; color: #fff; font: 700 13px/1.4 Roboto, "Noto Sans KR", sans-serif; cursor: pointer; padding: 0 3px; border-radius: 6px; }
+.ykpron-ktempo-val:hover { background: rgba(255,255,255,.12); }
+.ykpron-ktempo-in { width: 52px; padding: 1px 4px; border: 1px solid #c9b8ff; border-radius: 6px; background: rgba(0,0,0,.4); color: #fff; font-size: 12px; }
+.ykpron-ktempo-fix { border: 0; border-radius: 6px; padding: 0 4px; background: rgba(255,255,255,.1); color: #ddd; font-size: 10px; line-height: 16px; cursor: pointer; }
+.ykpron-kloop { position: relative; }
+.ykpron-kicon { flex: 0 0 auto; min-width: 26px; height: 26px; padding: 0 4px; border: 0; border-radius: 13px; background: transparent; color: #fff; font: 600 14px/26px Roboto, sans-serif; cursor: pointer; }
+.ykpron-kicon:hover { background: rgba(255,255,255,.12); }
+.ykpron-kloopbtn.on { background: linear-gradient(90deg, #9aa3ff, #f0b3dc); color: #1d1630; }
+.ykpron-kmenu { display: none; position: absolute; right: 8px; top: 38px; z-index: 3; min-width: 180px; padding: 6px 0; border-radius: 10px; background: #2a2a2e; box-shadow: 0 6px 20px rgba(0,0,0,.5); }
+.ykpron-kmenu-item { padding: 8px 14px; font-size: 12px; color: #eee; cursor: pointer; white-space: nowrap; }
+.ykpron-kmenu-item:hover { background: rgba(255,255,255,.1); }
+.ykpron-kab { margin: 2px 2px 4px; font-size: 11px; color: #f0b3dc; }
+.ykpron-kmarks { max-height: 160px; overflow-y: auto; }
+.ykpron-kmarks-empty { font-size: 11px; color: #aaa; line-height: 1.5; padding: 2px 2px 4px; }
+.ykpron-kmark { display: flex; align-items: center; gap: 8px; padding: 4px 4px; border-radius: 8px; cursor: pointer; }
+.ykpron-kmark:hover { background: rgba(255,255,255,.07); }
+.ykpron-kmark.selected { background: rgba(185,162,242,.22); }
+.ykpron-kmark-no { flex: 0 0 auto; width: 20px; height: 20px; border-radius: 50%; border: 1px solid rgba(255,255,255,.4); font-size: 11px; line-height: 18px; text-align: center; color: #fff; box-sizing: border-box; }
+.ykpron-kmark.selected .ykpron-kmark-no { border-color: #c9b8ff; background: #b9a2f2; color: #1d1630; }
+.ykpron-kmark-time { flex: 0 0 auto; font: 12px/1.4 ui-monospace, Menlo, monospace; color: #eee; }
+.ykpron-kmark-name { flex: 1 1 auto; min-width: 0; font-size: 12px; color: #aaa; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ykpron-kmark-input { flex: 1 1 auto; min-width: 0; padding: 1px 4px; border: 1px solid #c9b8ff; border-radius: 4px; background: rgba(0,0,0,.4); color: #fff; font-size: 12px; }
+.ykpron-kmark-del { flex: 0 0 auto; border: 0; background: transparent; color: #888; font-size: 11px; cursor: pointer; visibility: hidden; }
+.ykpron-kmark:hover .ykpron-kmark-del { visibility: visible; }
+.ykpron-ktrans { position: sticky; bottom: -8px; margin-bottom: -8px; padding: 6px 12px 8px; background: rgba(22,22,24,.98); border-top: 1px solid rgba(255,255,255,.08); z-index: 2; }
+.ykpron-kbar { position: relative; height: 6px; margin: 2px 0 6px; border-radius: 3px; background: rgba(255,255,255,.15); cursor: pointer; }
+.ykpron-kbar-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px; background: linear-gradient(90deg, #9aa3ff, #f0b3dc); pointer-events: none; }
+.ykpron-kbar-ab { position: absolute; top: -3px; bottom: -3px; border-radius: 3px; background: rgba(240,179,220,.18); border: 1px dashed rgba(240,179,220,.6); box-sizing: border-box; pointer-events: none; }
+.ykpron-kbar-ab.on { background: rgba(240,179,220,.32); border-style: solid; }
+.ykpron-kbar-ticks i { position: absolute; top: -2px; width: 2px; height: 10px; margin-left: -1px; background: #fff; opacity: .7; pointer-events: none; }
+.ykpron-ktbtns { display: flex; align-items: center; justify-content: space-between; gap: 2px; }
+.ykpron-ktb { flex: 0 0 auto; min-width: 32px; height: 32px; border: 0; border-radius: 16px; background: transparent; color: #fff; font: 600 15px/32px Roboto, "Noto Sans KR", sans-serif; cursor: pointer; padding: 0 6px; }
+.ykpron-ktb:hover { background: rgba(255,255,255,.12); }
+.ykpron-ktb-help { width: 26px; min-width: 26px; height: 26px; line-height: 22px; font-size: 13px; border: 1.5px solid rgba(255,255,255,.7); }
+.ykpron-ktb-play { width: 44px; height: 44px; border-radius: 50%; background: linear-gradient(135deg, #9aa3ff, #f0b3dc); color: #1d1630; font-size: 15px; line-height: 44px; }
+.ykpron-ktb-play:hover { background: linear-gradient(135deg, #aab2ff, #f6c3e4); }
+.ykpron-ktb-ab { font-size: 12px; padding: 0 10px; background: rgba(255,255,255,.1); }
+.ykpron-ktb-ab.a { background: rgba(240,179,220,.3); }
+.ykpron-ktb-ab.on { background: linear-gradient(90deg, #9aa3ff, #f0b3dc); color: #1d1630; }
+.ykpron-ktime { text-align: right; font: 600 12px/1.4 ui-monospace, Menlo, monospace; color: #ddd; margin-top: 2px; }
+.ykpron-ktour-on { box-shadow: 0 0 0 2px #c9b8ff, 0 0 16px rgba(185,162,242,.5); }
+.ykpron-kbubble { margin: 0 12px 8px; padding: 10px 12px; border-radius: 10px; background: #f3efff; color: #1d1630; font-size: 12px; line-height: 1.5; }
+.ykpron-kbubble-nav { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
+.ykpron-kbubble-count { flex: 1 1 auto; font-size: 11px; color: #6a5d8f; }
+.ykpron-kbubble-btn { border: 0; border-radius: 12px; padding: 4px 10px; background: rgba(29,22,48,.08); color: #1d1630; font-size: 11px; font-weight: 600; cursor: pointer; }
+.ykpron-kbubble-btn:disabled { opacity: .4; cursor: default; }
+.ykpron-kbubble-btn.primary { background: #8e84e8; color: #fff; }
+.ykpron-khelp { padding: 4px 16px 10px; }
+.ykpron-khelp-h { margin-top: 10px; font-size: 13px; font-weight: 700; color: #fff; }
+.ykpron-khelp-t { margin-top: 3px; font-size: 12px; line-height: 1.55; color: #ccc; }
+
+.ykpron-ktitle, .ykpron-kval { white-space: nowrap; }
+.ykpron-ksub { display: flex; justify-content: flex-end; margin: -2px 0 4px; }

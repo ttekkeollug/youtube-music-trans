@@ -12,6 +12,7 @@
     aiConsent: false, // AI 모델(약 180MB) 내려받기에 동의했는지
     micId: '', micLabel: '', // 노래방 모드에서 쓸 마이크 ('' = 기본 마이크)
     shortcuts: {}, // 사용자가 바꾼 단축키 (동작 → 'Alt+KeyS' 형식, ''=끔). 비어 있으면 기본값
+    keyTourDone: false, // 키·속도·구간 반복 살펴보기 배너를 닫았는지
     keyHz: 440, // 키 조절: 기준음(A4) 주파수
     keyKeep: false, // 키 조절: 다음 곡에도 같은 키 유지
     keySemi: 0, // 키 조절: 같은 키 유지일 때의 반음 값
@@ -884,6 +885,219 @@
   }
 
 
+  // ── 속도 · 템포 ──
+  const curRate = () => { const p = findPlayer(); const v = p && p.querySelector('video'); return v ? Math.round(v.playbackRate * 100) / 100 : 1; };
+  function setSpeed(p, r, save) {
+    const v = p && p.querySelector('video');
+    if (!v) return;
+    r = Math.max(0.25, Math.min(3, Math.round(r * 100) / 100));
+    v.preservesPitch = true; // 빠르기만 바꾸고 음정은 그대로
+    v.playbackRate = r;
+    if (save) showToast(p, `⏱ 속도 ${Math.round(r * 100)}%${baseBpm() ? ` · ${Math.round(baseBpm() * r)} bpm` : ''}`, 1600);
+    if (panel && panel._refresh) panel._refresh();
+  }
+  const bpmState = { vid: '', bpm: 0, mult: 1, busy: false, tries: 0, nextAt: 0 };
+  const baseBpm = () => (bpmState.vid === vs.vid && bpmState.bpm ? bpmState.bpm * bpmState.mult : 0);
+  function fixBpm(f) {
+    if (!baseBpm()) return;
+    bpmState.mult *= f;
+    try { chrome.storage.local.set({ ['bpm:' + vs.vid]: bpmState.mult }); } catch (e) { /* 무시 */ }
+    if (panel && panel._refresh) panel._refresh();
+  }
+  // 원곡 소리(이미 받아 둔 부분)로 템포를 한 번 찾는다. 실패하면 조금 뒤 다시 (최대 6번)
+  async function ensureBpm(p) {
+    const vid = vs.vid;
+    if (!vid || !AiMR || !AiMR.range || !globalThis.YKTempo) return;
+    if (bpmState.vid !== vid) {
+      Object.assign(bpmState, { vid, bpm: 0, mult: 1, busy: false, tries: 0, nextAt: 0 });
+      try { chrome.storage.local.get('bpm:' + vid, (o) => { if (bpmState.vid === vid && o && o['bpm:' + vid]) bpmState.mult = o['bpm:' + vid]; }); } catch (e) { /* 무시 */ }
+    }
+    if (bpmState.bpm || bpmState.busy || bpmState.tries >= 6 || Date.now() < bpmState.nextAt) return;
+    const v = p && p.querySelector('video');
+    if (!v || p.classList.contains('ad-showing')) return;
+    bpmState.busy = true; bpmState.tries++;
+    try {
+      const t = v.currentTime;
+      const r = await AiMR.range(vid, Math.max(0, t - 5), t + 30);
+      if (r && r.buf && bpmState.vid === vid) {
+        const b = r.buf, a = b.getChannelData(0), c = b.numberOfChannels > 1 ? b.getChannelData(1) : a;
+        const m = new Float32Array(a.length);
+        for (let i = 0; i < a.length; i++) m[i] = (a[i] + c[i]) / 2;
+        const est = globalThis.YKTempo.estimate(m, b.sampleRate);
+        if (est && est.bpm) bpmState.bpm = est.bpm;
+      }
+    } catch (e) { /* 무시 */ }
+    bpmState.busy = false;
+    if (!bpmState.bpm) bpmState.nextAt = Date.now() + 8000;
+    if (panel && panel._refresh) panel._refresh();
+  }
+
+  // ── 구간 반복: 마커 · A–B ──
+  let marks = [], selMark = -1, ab = { a: null, b: null }, loopOn = false, markFor = '';
+  function fmtTime(sec, tenth) {
+    if (!isFinite(sec) || sec < 0) sec = 0;
+    const m = Math.floor(sec / 60), s = sec - m * 60;
+    return String(m).padStart(2, '0') + ':' + (tenth ? s.toFixed(1).padStart(4, '0') : String(Math.floor(s)).padStart(2, '0'));
+  }
+  function loadMarks(vid) {
+    markFor = vid; marks = []; selMark = -1; ab = { a: null, b: null }; loopOn = false;
+    if (!vid) return;
+    try {
+      chrome.storage.local.get('mk:' + vid, (o) => {
+        if (markFor !== vid || chrome.runtime.lastError) return;
+        const m = o && o['mk:' + vid];
+        if (Array.isArray(m)) { marks = m.filter((x) => x && typeof x.t === 'number').map((x) => ({ t: x.t, name: String(x.name || '') })); if (panel && panel._refresh) panel._refresh(); }
+      });
+    } catch (e) { /* 무시 */ }
+  }
+  function saveMarks() {
+    if (!markFor) return;
+    try { if (marks.length) chrome.storage.local.set({ ['mk:' + markFor]: marks }); else chrome.storage.local.remove('mk:' + markFor); } catch (e) { /* 무시 */ }
+  }
+  const refreshPanel = () => { if (panel && panel._refresh) panel._refresh(); };
+  function insertMark(t, name) {
+    t = Math.round(t * 10) / 10;
+    let i = marks.findIndex((m) => Math.abs(m.t - t) < 0.15);
+    if (i >= 0) return i;
+    marks.push({ t, name: name || '' });
+    marks.sort((a, b) => a.t - b.t);
+    i = marks.findIndex((m) => m.t === t);
+    return i;
+  }
+  function addMark(p) {
+    const v = p.querySelector('video');
+    if (!v) return;
+    if (marks.length >= 200) { showToast(p, '마커는 200개까지 만들 수 있어요.', 2000); return; }
+    const i = insertMark(v.currentTime, `마커 ${marks.length + 1}`);
+    selMark = i;
+    saveMarks();
+    showToast(p, `📍 ${fmtTime(marks[i].t, true)}에 마커를 추가했어요`, 1600);
+    refreshPanel();
+  }
+  function delMark(p, i) {
+    marks.splice(i, 1);
+    if (selMark === i) selMark = -1; else if (selMark > i) selMark--;
+    if (!loopRange(Infinity)) loopOn = false;
+    saveMarks(); refreshPanel();
+  }
+  function renameMark(i, name) { if (marks[i]) { marks[i].name = String(name || '').trim().slice(0, 40) || `마커 ${i + 1}`; saveMarks(); } }
+  function clearMarks(p) {
+    if (!marks.length) return;
+    marks = []; selMark = -1;
+    if (!loopRange(Infinity)) loopOn = false;
+    saveMarks(); showToast(p, '마커를 모두 지웠어요', 1600); refreshPanel();
+  }
+  function marksFromLyrics(p) {
+    const l = vs.lyr;
+    if (l.status !== 'ready' || !l.pkg.synced) { showToast(p, '싱크된(시간이 있는) 가사가 있을 때만 만들 수 있어요.', 2600); return; }
+    const off = (vs.align.status === 'done' && vs.align.confident ? vs.align.offset : 0) + vs.manualOffset;
+    let n = 0;
+    for (const line of l.pkg.lines) {
+      if (typeof line.t !== 'number' || !line.text || !line.text.trim()) continue;
+      const t = line.t + off;
+      if (t < 0) continue;
+      const before = marks.length;
+      insertMark(t, line.text.trim().slice(0, 40));
+      if (marks.length > before) n++;
+      if (marks.length >= 200) break;
+    }
+    saveMarks();
+    showToast(p, n ? `🎵 가사 ${n}줄에 마커를 만들었어요 · 줄을 고르고 ⇄로 반복` : '새로 만들 마커가 없어요', 2600);
+    refreshPanel();
+  }
+  function abToMarks(p) {
+    if (ab.a == null || ab.b == null) { showToast(p, '먼저 A–B로 시작과 끝을 정해 주세요.', 2200); return; }
+    const a = Math.min(ab.a, ab.b), b = Math.max(ab.a, ab.b);
+    selMark = insertMark(a, `A 구간 시작`);
+    insertMark(b, `B 구간 끝`);
+    selMark = marks.findIndex((m) => Math.abs(m.t - Math.round(a * 10) / 10) < 0.01);
+    ab = { a: null, b: null };
+    saveMarks(); showToast(p, 'A–B 구간을 마커로 저장했어요', 1800); refreshPanel();
+  }
+  function loopRange(dur) {
+    if (ab.a != null && ab.b != null) return [Math.min(ab.a, ab.b), Math.max(ab.a, ab.b)];
+    if (selMark >= 0 && marks[selMark]) {
+      const nx = marks[selMark + 1];
+      const end = nx ? nx.t : dur;
+      return isFinite(end) || end === Infinity ? [marks[selMark].t, end] : null;
+    }
+    return null;
+  }
+  const loopActive = () => { const p = findPlayer(); const v = p && p.querySelector('video'); return loopOn && !!(v && loopRange(v.duration)); };
+  function selectSegmentAt(p) {
+    const v = p.querySelector('video');
+    if (!v || !marks.length) { showToast(p, '마커가 없어요. +로 먼저 마커를 추가해 주세요.', 2200); return; }
+    let i = -1;
+    for (let k = 0; k < marks.length; k++) if (marks[k].t <= v.currentTime + 0.05) i = k;
+    if (i < 0) i = 0;
+    selMark = i; ab = { a: null, b: null };
+    const r = loopRange(v.duration);
+    showToast(p, `구간 ${i + 1}: ${fmtTime(r[0], true)} – ${fmtTime(r[1], true)}${loopOn ? '' : ' · ⇄로 반복'}`, 2000);
+    refreshPanel();
+  }
+  function toggleLoop(p) {
+    const v = p.querySelector('video');
+    if (!v) return;
+    if (!loopOn) {
+      if (!loopRange(v.duration)) {
+        if (marks.length) selectSegmentAt(p);
+        else { showToast(p, '반복할 구간이 없어요. 마커를 고르거나 A–B로 정해 주세요.', 2400); return; }
+      }
+      loopOn = true;
+      const r = loopRange(v.duration);
+      if (v.currentTime < r[0] - 0.05 || v.currentTime >= r[1]) v.currentTime = r[0];
+      showToast(p, `🔁 구간 반복 ${fmtTime(r[0], true)} – ${fmtTime(r[1], true)}`, 1800);
+    } else {
+      loopOn = false;
+      showToast(p, '구간 반복 끔', 1400);
+    }
+    refreshPanel();
+  }
+  function pressAB(p) {
+    const v = p.querySelector('video');
+    if (!v) return;
+    const t = Math.round(v.currentTime * 10) / 10;
+    if (ab.a == null) { ab = { a: t, b: null }; showToast(p, `A ${fmtTime(t, true)} · 끝낼 곳에서 한 번 더`, 1800); }
+    else if (ab.b == null) {
+      if (Math.abs(t - ab.a) < 0.5) { showToast(p, 'A와 B 사이가 너무 짧아요.', 1600); return; }
+      ab.b = t; loopOn = true;
+      const [a] = loopRange(v.duration);
+      v.currentTime = a;
+      showToast(p, `🔁 A–B 반복 ${fmtTime(Math.min(ab.a, ab.b), true)} – ${fmtTime(Math.max(ab.a, ab.b), true)}`, 1800);
+    } else {
+      ab = { a: null, b: null };
+      if (!loopRange(v.duration)) loopOn = false;
+      showToast(p, 'A–B 반복 해제', 1400);
+    }
+    refreshPanel();
+  }
+  function jumpPrev(p) {
+    const v = p.querySelector('video');
+    if (!v) return;
+    const pts = [0, ...marks.map((m) => m.t)];
+    if (ab.a != null) pts.push(Math.min(ab.a, ab.b == null ? ab.a : ab.b));
+    const t = v.currentTime;
+    const prev = pts.filter((x) => x < t - 1).sort((a, b) => b - a)[0];
+    v.currentTime = prev == null ? 0 : prev;
+  }
+  // 반복 구간 끝에 닿으면 시작으로
+  setInterval(() => {
+    if (!loopOn) return;
+    const p = findPlayer();
+    const v = p && p.querySelector('video');
+    if (!v || v.seeking || p.classList.contains('ad-showing')) return;
+    const r = loopRange(v.duration);
+    if (!r) return;
+    if (v.currentTime >= r[1] - 0.06 || v.ended) {
+      v.currentTime = r[0];
+      if (v.paused && v.ended) v.play().catch(() => {});
+    }
+  }, 40);
+  // 키 화면이 열려 있으면 재생 시간·진행 막대를 계속 갱신
+  setInterval(() => {
+    if (panel && panel.style.display === 'block' && panel._page && panel._page() === 'key' && panel._keyRefresh) panel._keyRefresh();
+  }, 250);
+
   // ── 키 조절 ──
   let keySemi = 0, keyFor = '', keyPending = false;
   const keyText = (v) => (v === 0 ? '원키' : (v > 0 ? '+' : '−') + Math.abs(v));
@@ -912,7 +1126,7 @@
     } catch (e) { /* 무시 */ }
   }
   function setKeySemi(p, v, save) {
-    v = Math.max(-12, Math.min(12, Math.round(v)));
+    v = Math.max(-24, Math.min(24, Math.round(v)));
     Sing.prime(); // 누른 순간 오디오를 깨워 둔다
     const changed = v !== keySemi;
     keySemi = v;
@@ -925,7 +1139,7 @@
     if (panel && panel._refresh) panel._refresh();
   }
   function setKeyHz(p, v, save) {
-    v = Math.max(415, Math.min(466, Math.round(v)));
+    v = Math.max(400, Math.min(480, Math.round(v)));
     Sing.prime();
     const changed = v !== (settings.keyHz || 440);
     if (save) saveSetting('keyHz', v); else settings.keyHz = v;
@@ -1054,7 +1268,7 @@
   }
 
   function checkEndGate(v) {
-    if (!Sing.isScoring() || !settings.scorePause || endGate.vid === vs.vid) return;
+    if (!Sing.isScoring() || !settings.scorePause || endGate.vid === vs.vid || loopActive()) return;
     const p = v.closest('.html5-video-player');
     if (!p || p.classList.contains('ad-showing') || v.paused || v.seeking) return;
     const d = v.duration;
@@ -1274,7 +1488,7 @@
     const mrMethodItem = item('mr', 'MR 방식', { page: 'mrmethod' });
     const micItem = item('mic', '마이크 선택', { page: 'micsel' });
     const pauseItem = item('hourglass', '곡 끝 점수 확인', { page: 'pause' });
-    const keyItem = item('note', '키 조절', { page: 'key' });
+    const keyItem = item('note', '키 · 속도 · 구간 반복', { page: 'key' });
     main.append(keyItem, mrMethodItem, mrLevelItem, micItem, pauseItem);
     const syncItem = item('sync', '가사 싱크', { page: 'sync' });
     const searchItem = item('search', '가사 찾기', { page: 'search' });
@@ -1378,39 +1592,137 @@
     keysBody.appendChild(keysReset);
 
     // 곡 끝 점수 확인 시간 (유튜브 '재생 속도'처럼 고르는 목록)
-    // 키 조절 (속도는 그대로, 음정만)
-    const keyBody = subPage('key', '키 조절');
-    const keyCard = (title, min, max, step, get, set, fmt, resetTo) => {
+    // 키 · 속도 · 구간 반복 (연습 도구)
+    const keyBody = subPage('key', '키 · 속도 · 구간 반복');
+    pages.key.classList.add('ykpron-kpage');
+    const vid0 = () => p.querySelector('video');
+    const keyCard = (o) => {
       const card = el('div', 'ykpron-kcard');
       const head = el('div', 'ykpron-khead');
       const val = el('span', 'ykpron-kval');
       const rs = el('button', 'ykpron-kreset', '↺');
       rs.type = 'button'; rs.title = '처음 값으로';
-      rs.addEventListener('click', () => set(resetTo, true));
-      head.append(el('span', 'ykpron-ktitle', title), val, rs);
+      rs.addEventListener('click', () => o.set(o.reset, true));
+      head.append(el('span', 'ykpron-ktitle', o.title), val, rs);
       const row = el('div', 'ykpron-krow');
-      const minus = el('button', 'ykpron-kbtn', '−'); minus.type = 'button';
-      const plus = el('button', 'ykpron-kbtn', '+'); plus.type = 'button';
+      const minus = el('button', 'ykpron-kbtn', '−'); minus.type = 'button'; minus.title = o.minusTip || '';
+      const plus = el('button', 'ykpron-kbtn', '+'); plus.type = 'button'; plus.title = o.plusTip || '';
       const sl = document.createElement('input');
-      sl.type = 'range'; sl.className = 'ykpron-kslider'; sl.min = min; sl.max = max; sl.step = step;
-      sl.addEventListener('input', () => set(+sl.value, false));
-      sl.addEventListener('change', () => set(+sl.value, true));
-      minus.addEventListener('click', () => set(get() - step, true));
-      plus.addEventListener('click', () => set(get() + step, true));
+      sl.type = 'range'; sl.className = 'ykpron-kslider'; sl.min = o.min; sl.max = o.max; sl.step = o.step;
+      sl.addEventListener('input', () => o.set(+sl.value, false));
+      sl.addEventListener('change', () => o.set(+sl.value, true));
+      const bs = o.btnStep || o.step;
+      minus.addEventListener('click', () => o.set(Math.round((o.get() - bs) / bs) * bs, true));
+      plus.addEventListener('click', () => o.set(Math.round((o.get() + bs) / bs) * bs, true));
       row.append(minus, sl, plus);
-      card.append(head, row);
+      card.append(head);
+      if (o.extra) { const sub = el('div', 'ykpron-ksub'); sub.appendChild(o.extra); card.appendChild(sub); }
+      card.appendChild(row);
       card._sync = () => {
-        const v = get();
-        val.textContent = fmt(v);
+        const v = o.get();
+        val.textContent = o.fmt(v);
         if (document.activeElement !== sl) sl.value = v;
-        const pct = (v - min) / (max - min) * 100;
-        sl.style.setProperty('--ykp-fill', pct + '%');
-        rs.disabled = v === resetTo;
+        sl.style.setProperty('--ykp-fill', Math.max(0, Math.min(100, (v - o.min) / (o.max - o.min) * 100)) + '%');
+        rs.disabled = v === o.reset;
       };
       return card;
     };
-    const semiCard = keyCard('키 (반음)', -12, 12, 1, () => keySemi, (v, save) => setKeySemi(p, v, save), keyText, 0);
-    const hzCard = keyCard('기준음 (A4)', 415, 466, 1, () => settings.keyHz || 440, (v, save) => setKeyHz(p, v, save), (v) => `${v} Hz`, 440);
+
+    // 살펴보기 배너
+    const tour = el('div', 'ykpron-ktour');
+    {
+      const h = el('div', 'ykpron-ktour-head');
+      const x = el('button', 'ykpron-ktour-x', '✕'); x.type = 'button'; x.title = '닫기';
+      x.addEventListener('click', () => { saveSetting('keyTourDone', true); root._refresh(); });
+      h.append(el('span', '', '키 · 속도 · 구간 반복 살펴보기'), x);
+      const bt = el('div', 'ykpron-ktour-btns');
+      const g1 = el('button', 'ykpron-ktour-link', '사용 가이드'); g1.type = 'button';
+      g1.addEventListener('click', () => go('keyhelp'));
+      const g2 = el('button', 'ykpron-ktour-go', '둘러보기 시작'); g2.type = 'button';
+      g2.addEventListener('click', () => startTour());
+      bt.append(g1, g2);
+      tour.append(h, bt);
+    }
+
+    const semiCard = keyCard({ title: '키 (반음)', min: -24, max: 24, step: 1, reset: 0, get: () => keySemi, set: (v, save) => setKeySemi(p, v, save), fmt: keyText, minusTip: '키 내리기', plusTip: '키 올리기' });
+    const hzCard = keyCard({ title: '기준음 A4', min: 400, max: 480, step: 1, reset: 440, get: () => settings.keyHz || 440, set: (v, save) => setKeyHz(p, v, save), fmt: (v) => `${v} Hz` });
+    // 템포 표시: 숫자를 누르면 원하는 BPM으로 속도를 맞추고, ½·×2로 감지 결과를 고친다
+    const tempoBox = el('span', 'ykpron-ktempo');
+    const tempoVal = el('button', 'ykpron-ktempo-val'); tempoVal.type = 'button'; tempoVal.title = '누르면 원하는 템포(BPM)로 속도를 맞춰요';
+    const tempoHalf = el('button', 'ykpron-ktempo-fix', '½'); tempoHalf.type = 'button'; tempoHalf.title = '감지한 템포가 두 배로 잡혔으면';
+    const tempoDbl = el('button', 'ykpron-ktempo-fix', '×2'); tempoDbl.type = 'button'; tempoDbl.title = '감지한 템포가 절반으로 잡혔으면';
+    const tempoIn = document.createElement('input');
+    tempoIn.type = 'number'; tempoIn.className = 'ykpron-ktempo-in'; tempoIn.min = '20'; tempoIn.max = '400'; tempoIn.style.display = 'none';
+    tempoVal.addEventListener('click', () => {
+      const b = baseBpm();
+      if (!b) { showToast(p, '템포를 아직 찾는 중이에요. 영상을 조금 재생해 주세요.', 2200); return; }
+      tempoIn.value = Math.round(b * curRate());
+      tempoVal.style.display = 'none'; tempoIn.style.display = '';
+      tempoIn.focus(); tempoIn.select();
+    });
+    const tempoDone = (ok) => {
+      if (tempoIn.style.display === 'none') return;
+      tempoIn.style.display = 'none'; tempoVal.style.display = '';
+      const b = baseBpm(), t = +tempoIn.value;
+      if (ok && b && t > 0) setSpeed(p, t / b, true);
+    };
+    tempoIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') tempoDone(true); if (e.key === 'Escape') tempoDone(false); });
+    tempoIn.addEventListener('blur', () => tempoDone(true));
+    tempoHalf.addEventListener('click', () => fixBpm(0.5));
+    tempoDbl.addEventListener('click', () => fixBpm(2));
+    tempoBox.append(el('span', 'ykpron-ktempo-label', '템포'), tempoVal, tempoIn, tempoHalf, tempoDbl);
+    const speedCard = keyCard({ title: '속도', min: 25, max: 300, step: 1, btnStep: 5, reset: 100, get: () => Math.round(curRate() * 100), set: (v, save) => setSpeed(p, v / 100, save), fmt: (v) => `${v}%`, extra: tempoBox, minusTip: '5% 느리게', plusTip: '5% 빠르게' });
+
+    // 구간 반복 (마커 · A–B)
+    const loopCard = el('div', 'ykpron-kcard ykpron-kloop');
+    const loopHead = el('div', 'ykpron-khead');
+    const iconBtn = (txt, tip, fn, cls) => { const b = el('button', 'ykpron-kicon' + (cls ? ' ' + cls : ''), txt); b.type = 'button'; b.title = tip; b.setAttribute('aria-label', tip); b.addEventListener('click', (e) => { e.stopPropagation(); fn(b); }); return b; };
+    const segBtn = iconBtn('|↔|', '지금 위치의 마커 구간 고르기', () => selectSegmentAt(p));
+    const addBtn = iconBtn('+', '지금 위치에 마커 추가', () => addMark(p));
+    const loopBtn = iconBtn('⇄', '구간 반복 켜기/끄기', () => toggleLoop(p), 'ykpron-kloopbtn');
+    const moreBtn = iconBtn('⋮', '더 보기', () => { loopMenu.style.display = loopMenu.style.display === 'block' ? 'none' : 'block'; });
+    loopHead.append(el('span', 'ykpron-ktitle', '구간 반복'), segBtn, addBtn, loopBtn, moreBtn);
+    const loopMenu = el('div', 'ykpron-kmenu');
+    const menuItem = (txt, fn) => { const m = el('div', 'ykpron-kmenu-item', txt); m.tabIndex = 0; m.addEventListener('click', (e) => { e.stopPropagation(); loopMenu.style.display = 'none'; fn(); }); return m; };
+    loopMenu.append(
+      menuItem('가사 줄마다 마커 만들기', () => marksFromLyrics(p)),
+      menuItem('A–B 구간을 마커로 저장', () => abToMarks(p)),
+      menuItem('마커 모두 지우기', () => clearMarks(p)));
+    const abLine = el('div', 'ykpron-kab');
+    const markList = el('div', 'ykpron-kmarks');
+    loopCard.append(loopHead, loopMenu, abLine, markList);
+    let markSig = '';
+    const renderMarks = () => {
+      const sig = JSON.stringify([marks, selMark]);
+      if (sig === markSig) return;
+      markSig = sig;
+      markList.textContent = '';
+      if (!marks.length) { markList.appendChild(el('div', 'ykpron-kmarks-empty', '+를 누르면 지금 위치에 마커가 생겨요. 마커를 고르고 ⇄를 켜면 그 마커부터 다음 마커까지 반복해요.')); return; }
+      marks.forEach((m, i) => {
+        const row = el('div', 'ykpron-kmark' + (i === selMark ? ' selected' : ''));
+        const no = el('span', 'ykpron-kmark-no', String(i + 1));
+        const tm = el('span', 'ykpron-kmark-time', fmtTime(m.t, true));
+        const nm = el('span', 'ykpron-kmark-name', m.name);
+        nm.title = '눌러서 이름 바꾸기';
+        const del = el('button', 'ykpron-kmark-del', '✕'); del.type = 'button'; del.title = '마커 지우기';
+        row.append(no, tm, nm, del);
+        row.addEventListener('click', () => { selMark = i; const v = vid0(); if (v) v.currentTime = m.t; root._refresh(); });
+        del.addEventListener('click', (e) => { e.stopPropagation(); delMark(p, i); });
+        nm.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const inp = document.createElement('input');
+          inp.className = 'ykpron-kmark-input'; inp.value = m.name; inp.maxLength = 40;
+          nm.replaceWith(inp); inp.focus(); inp.select();
+          let done = false;
+          const fin = (ok) => { if (done) return; done = true; if (ok) renameMark(i, inp.value); markSig = ''; root._refresh(); };
+          inp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') fin(true); if (ev.key === 'Escape') fin(false); });
+          inp.addEventListener('blur', () => fin(true));
+          inp.addEventListener('click', (ev) => ev.stopPropagation());
+        });
+        markList.appendChild(row);
+      });
+    };
+
     const keepRow = el('div', 'ykpron-mi ykpron-kkeep');
     keepRow.tabIndex = 0;
     keepRow.setAttribute('role', 'menuitemcheckbox');
@@ -1422,8 +1734,109 @@
       showToast(p, on ? `다음 곡에도 키 ${keyText(keySemi)}를 유지해요` : '곡마다 키를 따로 기억해요 (새 곡은 원키)', 2600);
       root._refresh();
     });
-    keyBody.append(semiCard, hzCard, keepRow,
-      el('div', 'ykpron-mhint', '속도는 그대로 두고 음정만 바꿔요. 키를 바꾸면 소리가 약 0.05초 늦게 나와요. 노래방 점수도 바뀐 키에 맞춰 매겨요. 재생 속도는 유튜브 설정(톱니)의 재생 속도를 쓰세요.'));
+
+    // 아래 재생 막대: 진행 표시 + ? |◀ ◀◀ ▶/❚❚ ▶▶ A–B + 시간
+    const trans = el('div', 'ykpron-ktrans');
+    const bar = el('div', 'ykpron-kbar');
+    const barAB = el('div', 'ykpron-kbar-ab'), barFill = el('div', 'ykpron-kbar-fill'), barTicks = el('div', 'ykpron-kbar-ticks');
+    bar.append(barAB, barFill, barTicks);
+    bar.addEventListener('click', (e) => { const v = vid0(); if (!v || !isFinite(v.duration)) return; const r = bar.getBoundingClientRect(); v.currentTime = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * v.duration; root._refresh(); });
+    const tb = el('div', 'ykpron-ktbtns');
+    const tBtn = (txt, tip, fn, cls) => { const b = el('button', 'ykpron-ktb' + (cls ? ' ' + cls : ''), txt); b.type = 'button'; b.title = tip; b.setAttribute('aria-label', tip); b.addEventListener('click', (e) => { e.stopPropagation(); fn(); root._refresh(); }); return b; };
+    const helpB = tBtn('?', '사용 가이드', () => go('keyhelp'), 'ykpron-ktb-help');
+    const prevB = tBtn('⏮', '처음 / 이전 마커로', () => jumpPrev(p));
+    const rwB = tBtn('⏪', '5초 뒤로', () => { const v = vid0(); if (v) v.currentTime = Math.max(0, v.currentTime - 5); });
+    const playB = tBtn('▶', '재생 / 일시정지', () => { const v = vid0(); if (!v) return; if (v.paused) v.play().catch(() => {}); else v.pause(); }, 'ykpron-ktb-play');
+    const ffB = tBtn('⏩', '5초 앞으로', () => { const v = vid0(); if (v && isFinite(v.duration)) v.currentTime = Math.min(v.duration - 0.1, v.currentTime + 5); });
+    const abB = tBtn('A–B', 'A–B 반복: 누를 때마다 시작(A) → 끝(B) → 해제', () => pressAB(p), 'ykpron-ktb-ab');
+    tb.append(helpB, prevB, rwB, playB, ffB, abB);
+    const timeEl = el('div', 'ykpron-ktime');
+    trans.append(bar, tb, timeEl);
+
+    keyBody.append(tour, semiCard, hzCard, speedCard, loopCard, keepRow,
+      el('div', 'ykpron-mhint', '키와 속도는 서로 영향을 주지 않아요. 키를 바꾸면 소리가 약 0.05초 늦게 나와요. 노래방 점수도 바뀐 키에 맞춰 매겨요.'));
+    pages.key.appendChild(trans);
+    document.addEventListener('mousedown', (e) => { if (!loopMenu.contains(e.target) && e.target !== moreBtn) loopMenu.style.display = 'none'; }, true);
+
+    // 둘러보기: 카드마다 설명 말풍선
+    const TOUR = [
+      [semiCard, '키를 반음 단위로 올리거나 내려요. 위아래 두 옥타브(±24반음)까지 바꿀 수 있고, 속도는 그대로예요. 단축키 ⌥↑ ⌥↓ ⌥0'],
+      [hzCard, '반주와 내 악기 음이 미묘하게 어긋날 때 기준음(라=440Hz)을 맞춰요.'],
+      [speedCard, '음정은 그대로 두고 빠르기만 바꿔요. 템포 숫자를 누르면 원하는 BPM으로 맞춰요. 감지가 두 배·절반으로 잡히면 ½ ×2로 고치세요.'],
+      [loopCard, '+로 지금 위치에 마커를 찍고, 마커를 고른 뒤 ⇄를 켜면 그 구간만 반복해요. ⋮ → "가사 줄마다 마커 만들기"로 한 줄씩 연습할 수 있어요.'],
+      [trans, 'A–B를 한 번 누르면 시작, 한 번 더 누르면 끝이 정해지고 그 사이를 반복해요. ⏪ ⏩는 5초씩, ⏮는 이전 마커로 가요.'],
+    ];
+    let tourAt = -1;
+    const bubble = el('div', 'ykpron-kbubble');
+    const bText = el('div', 'ykpron-kbubble-text');
+    const bNav = el('div', 'ykpron-kbubble-nav');
+    const bCount = el('span', 'ykpron-kbubble-count');
+    const bPrev = el('button', 'ykpron-kbubble-btn', '이전'); bPrev.type = 'button';
+    const bNext = el('button', 'ykpron-kbubble-btn primary', '다음'); bNext.type = 'button';
+    bNav.append(bCount, bPrev, bNext);
+    bubble.append(bText, bNav);
+    const showTour = () => {
+      for (const [t] of TOUR) t.classList.remove('ykpron-ktour-on');
+      if (tourAt < 0 || tourAt >= TOUR.length) { bubble.remove(); tourAt = -1; return; }
+      const [t, txt] = TOUR[tourAt];
+      t.classList.add('ykpron-ktour-on');
+      bText.textContent = txt;
+      bCount.textContent = `${tourAt + 1} / ${TOUR.length}`;
+      bPrev.disabled = tourAt === 0;
+      bNext.textContent = tourAt === TOUR.length - 1 ? '끝' : '다음';
+      if (t === trans) trans.parentNode.insertBefore(bubble, trans); else t.after(bubble);
+      try { t.scrollIntoView({ block: 'nearest' }); bubble.scrollIntoView({ block: 'nearest' }); } catch (e) { /* 무시 */ }
+    };
+    function startTour() { go('key'); tourAt = 0; showTour(); }
+    bPrev.addEventListener('click', () => { tourAt = Math.max(0, tourAt - 1); showTour(); });
+    bNext.addEventListener('click', () => { tourAt++; if (tourAt >= TOUR.length) saveSetting('keyTourDone', true); showTour(); root._refresh(); });
+
+    // 사용 가이드
+    const helpBody = subPage('keyhelp', '사용 가이드');
+    helpBody.classList.add('ykpron-khelp');
+    for (const [h, t] of [
+      ['키 (반음)', '− / +나 슬라이더로 반음씩 올리고 내려요(±24). 곡마다 쓰던 키를 기억하고, "다음 곡에도 같은 키 유지"를 켜면 모든 곡에 같은 키를 써요. ↺는 원키로.'],
+      ['기준음 A4', '보통 440Hz예요. 반주나 악기가 442Hz처럼 조금 다르게 맞춰져 있으면 여기서 맞춰요.'],
+      ['속도 · 템포', '25%~300%까지 음정 변화 없이 빠르기만 바꿔요. 템포는 곡의 박자를 자동으로 찾아 지금 속도에 맞춰 보여 줘요. 숫자를 누르고 원하는 BPM을 입력하면 그 빠르기로 맞춰요.'],
+      ['구간 반복', '+로 지금 위치에 마커를 추가해요. 마커를 누르면 그 위치로 가고, ⇄를 켜면 그 마커부터 다음 마커까지 반복해요. |↔|는 지금 재생 중인 마커 구간을 바로 골라요. 이름을 누르면 바꿀 수 있어요. 마커는 영상마다 저장돼요.'],
+      ['A–B 반복', '아래 A–B를 한 번 누르면 시작(A), 한 번 더 누르면 끝(B)이 정해지고 바로 반복해요. 세 번째로 누르면 해제돼요. ⋮ → "A–B 구간을 마커로 저장"으로 남겨 둘 수 있어요.'],
+      ['가사 줄 마커', '싱크된 가사가 있으면 ⋮ → "가사 줄마다 마커 만들기"로 줄마다 마커가 생겨요. 어려운 줄만 골라 반복 연습하기 좋아요.'],
+      ['단축키', '키 ⌥↑ ⌥↓ ⌥0, 속도 ⌥[ ⌥], A–B ⌥B, 구간 반복 ⌥L 등은 설정 → 단축키에서 바꿀 수 있어요.'],
+    ]) { helpBody.append(el('div', 'ykpron-khelp-h', h), el('div', 'ykpron-khelp-t', t)); }
+
+    const keyRefresh = () => {
+      tour.style.display = settings.keyTourDone ? 'none' : '';
+      semiCard._sync(); hzCard._sync(); speedCard._sync();
+      const b = baseBpm();
+      tempoVal.textContent = b ? `${Math.round(b * curRate())} bpm` : (bpmState.busy ? '찾는 중…' : '– bpm');
+      tempoHalf.style.display = tempoDbl.style.display = b ? '' : 'none';
+      keepRow.setAttribute('aria-checked', String(!!settings.keyKeep));
+      renderMarks();
+      loopBtn.classList.toggle('on', loopOn);
+      loopBtn.setAttribute('aria-pressed', String(loopOn));
+      abLine.textContent = ab.a != null ? `A ${fmtTime(ab.a, true)}${ab.b != null ? `  –  B ${fmtTime(ab.b, true)}` : '  –  B를 정하려면 A–B를 한 번 더'}` : '';
+      abLine.style.display = ab.a != null ? '' : 'none';
+      abB.classList.toggle('a', ab.a != null && ab.b == null);
+      abB.classList.toggle('on', ab.a != null && ab.b != null);
+      abB.textContent = ab.a != null && ab.b == null ? 'A–?' : 'A–B';
+      const v = vid0();
+      const d = v && isFinite(v.duration) ? v.duration : 0, t = v ? v.currentTime : 0;
+      playB.textContent = v && !v.paused ? '❚❚' : '▶';
+      timeEl.textContent = `${fmtTime(t)} / ${fmtTime(d)}`;
+      barFill.style.width = d ? (t / d * 100) + '%' : '0';
+      const r = d ? loopRange(d) : null;
+      barAB.style.display = r ? '' : 'none';
+      if (r) { barAB.style.left = (r[0] / d * 100) + '%'; barAB.style.width = Math.max(0.5, (r[1] - r[0]) / d * 100) + '%'; barAB.classList.toggle('on', loopOn); }
+      const tickSig = d + ':' + marks.map((m) => m.t).join(',');
+      if (barTicks._sig !== tickSig) {
+        barTicks._sig = tickSig; barTicks.textContent = '';
+        if (d) for (const m of marks) { const tk = el('i'); tk.style.left = (m.t / d * 100) + '%'; barTicks.appendChild(tk); }
+      }
+      keyItem._val.textContent = [keyText(keySemi), (settings.keyHz || 440) !== 440 ? `${settings.keyHz}Hz` : '', curRate() !== 1 ? `${Math.round(curRate() * 100)}%` : '', loopOn ? '반복' : ''].filter(Boolean).join(' · ');
+      if (current === 'key') ensureBpm(p);
+    };
+    root._keyRefresh = keyRefresh;
+    root._page = () => current;
 
     const pauseBody = subPage('pause', '곡 끝 점수 확인');
     pauseBody.classList.add('ykpron-mlist');
@@ -1714,9 +2127,7 @@
       const ml = Sing.isScoring() && Sing.micInfo().label ? Sing.micInfo().label : (settings.micId ? settings.micLabel : '');
       micItem._val.textContent = ml ? shortMic(ml).slice(0, 14) + (shortMic(ml).length > 14 ? '…' : '') : '기본';
       for (const o of pauseOpts) o.classList.toggle('selected', o._sec === settings.scorePause);
-      semiCard._sync(); hzCard._sync();
-      keepRow.setAttribute('aria-checked', String(!!settings.keyKeep));
-      keyItem._val.textContent = keyText(keySemi) + ((settings.keyHz || 440) !== 440 ? ` · ${settings.keyHz}Hz` : '');
+      keyRefresh();
       syncLabel.textContent = `수동 조정 ${m}` + (vs.align.confident ? ` · 자동 ${vs.align.offset.toFixed(1)}초 · 합계 ${total.toFixed(1)}초` : '');
       const l = vs.lyr;
       searchItem._val.textContent = l.status === 'ready' ? (l.pkg.manual ? '직접 선택' : '찾음') : l.status === 'loading' ? '찾는 중' : l.status === 'none' ? '못 찾음' : '';
@@ -1808,6 +2219,7 @@
     if (vid !== vs.vid) {
       vs = newVideoState(vid);
       loadKeyFor(p, vid);
+      loadMarks(vid);
       lastCaptionAt = 0; // 이전 곡의 자막 기록 때문에 새 곡에서 기다리지 않게
       lastRender = '';
       if (panel) panel.style.display = 'none';
@@ -1858,6 +2270,12 @@
     ['keyup', '키 올리기 (+1)', 'Alt+ArrowUp'],
     ['keydown', '키 내리기 (−1)', 'Alt+ArrowDown'],
     ['keyreset', '원키로 되돌리기', 'Alt+Digit0'],
+    ['speedup', '속도 5% 빠르게', 'Alt+BracketRight'],
+    ['speeddown', '속도 5% 느리게', 'Alt+BracketLeft'],
+    ['speedreset', '속도 100%로', ''],
+    ['ab', 'A–B 반복 (시작 → 끝 → 해제)', 'Alt+KeyB'],
+    ['loop', '구간 반복 켜기/끄기', 'Alt+KeyL'],
+    ['mark', '지금 위치에 마커 추가', ''],
     ['later', '가사 싱크 늦게 (+0.5초)', 'Alt+Comma'],
     ['earlier', '가사 싱크 빠르게 (−0.5초)', 'Alt+Period'],
     ['reset', '가사 싱크 초기화', 'Alt+Slash'],
@@ -1910,6 +2328,12 @@
       case 'keyup': setKeySemi(p, keySemi + 1, true); break;
       case 'keydown': setKeySemi(p, keySemi - 1, true); break;
       case 'keyreset': setKeySemi(p, 0, true); break;
+      case 'speedup': setSpeed(p, curRate() + 0.05, true); break;
+      case 'speeddown': setSpeed(p, curRate() - 0.05, true); break;
+      case 'speedreset': setSpeed(p, 1, true); break;
+      case 'ab': pressAB(p); break;
+      case 'loop': toggleLoop(p); break;
+      case 'mark': addMark(p); break;
       case 'later': adjustOffset(p, 0.5); break;
       case 'earlier': adjustOffset(p, -0.5); break;
       case 'reset': adjustOffset(p, 0); break;
