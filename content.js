@@ -12,6 +12,9 @@
     aiConsent: false, // AI 모델(약 180MB) 내려받기에 동의했는지
     micId: '', micLabel: '', // 노래방 모드에서 쓸 마이크 ('' = 기본 마이크)
     shortcuts: {}, // 사용자가 바꾼 단축키 (동작 → 'Alt+KeyS' 형식, ''=끔). 비어 있으면 기본값
+    keyHz: 440, // 키 조절: 기준음(A4) 주파수
+    keyKeep: false, // 키 조절: 다음 곡에도 같은 키 유지
+    keySemi: 0, // 키 조절: 같은 키 유지일 때의 반음 값
     showOnoff: true, // 자막 버튼 옆 켜기/끄기 버튼을 보일지
     masterKeep: null, // 켜기/끄기 버튼으로 끄기 전에 켜져 있던 기능
     scorePause: 5, // 노래방 모드: 곡이 끝나면 다음 곡 전에 점수를 보여 주며 멈추는 시간(초). 0=멈추지 않음, -1=직접 넘길 때까지
@@ -881,6 +884,63 @@
   }
 
 
+  // ── 키 조절 ──
+  let keySemi = 0, keyFor = '', keyPending = false;
+  const keyText = (v) => (v === 0 ? '원키' : (v > 0 ? '+' : '−') + Math.abs(v));
+  const keyRatioNow = () => Math.pow(2, keySemi / 12) * (settings.keyHz || 440) / 440;
+  async function applyKey(p, quiet) {
+    const v = p && p.querySelector('video');
+    if (!v || !Sing) return;
+    const r = keyRatioNow();
+    const res = await Sing.setKey(v, r);
+    keyPending = !res.ok;
+    if (!res.ok && (r !== 1 || !quiet)) showToast(p, quiet ? `키 ${keyText(keySemi)}를 적용하려면 영상을 한 번 눌러 주세요` : '키를 바꾸지 못했어요: ' + res.error, 3500);
+  }
+  // 새 곡: 같은 키 유지면 그 키, 아니면 이 영상에서 쓰던 키 (처음이면 원키)
+  function loadKeyFor(p, vid) {
+    keyFor = vid;
+    if (settings.keyKeep) { keySemi = settings.keySemi || 0; applyKey(p, true); return; }
+    keySemi = 0;
+    applyKey(p, true);
+    if (!vid) return;
+    try {
+      chrome.storage.local.get('key:' + vid, (o) => {
+        if (keyFor !== vid || chrome.runtime.lastError) return;
+        const k = o && o['key:' + vid];
+        if (k) { keySemi = k; applyKey(p, true); if (panel && panel._refresh) panel._refresh(); }
+      });
+    } catch (e) { /* 무시 */ }
+  }
+  function setKeySemi(p, v, save) {
+    v = Math.max(-12, Math.min(12, Math.round(v)));
+    Sing.prime(); // 누른 순간 오디오를 깨워 둔다
+    const changed = v !== keySemi;
+    keySemi = v;
+    if (changed || save) applyKey(p, false);
+    if (save) {
+      if (settings.keyKeep) saveSetting('keySemi', v);
+      else if (vs.vid) { try { if (v) chrome.storage.local.set({ ['key:' + vs.vid]: v }); else chrome.storage.local.remove('key:' + vs.vid); } catch (e) { /* 무시 */ } }
+      showToast(p, `🎵 키 ${keyText(v)}${v ? ' (원곡 대비)' : ''}`, 1600);
+    }
+    if (panel && panel._refresh) panel._refresh();
+  }
+  function setKeyHz(p, v, save) {
+    v = Math.max(415, Math.min(466, Math.round(v)));
+    Sing.prime();
+    const changed = v !== (settings.keyHz || 440);
+    if (save) saveSetting('keyHz', v); else settings.keyHz = v;
+    if (changed || save) applyKey(p, false);
+    if (save) showToast(p, `🎵 기준음 A4 = ${v}Hz`, 1600);
+    if (panel && panel._refresh) panel._refresh();
+  }
+  // 오디오를 깨우지 못해 키를 못 바꿨으면 다음 클릭 때 다시
+  document.addEventListener('pointerdown', () => {
+    if (!keyPending || !Sing) return;
+    Sing.prime();
+    const p = findPlayer();
+    if (p) applyKey(p, true);
+  }, true);
+
   async function toggleMR(p, on, box) {
     const v = p.querySelector('video');
     if (!v) return;
@@ -1082,6 +1142,7 @@
     hourglass: 'M6 2v6h.01L6 8.01 10 12l-4 4 .01.01H6V22h12v-5.99h-.01L18 16l-4-4 4-3.99-.01-.01H18V2H6zm10 14.5V20H8v-3.5l4-4 4 4zm-4-5-4-4V4h8v3.5l-4 4z',
     check: 'M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z',
     cafe: 'M20 3H4v10c0 2.21 1.79 4 4 4h6c2.21 0 4-1.79 4-4v-3h2c1.11 0 2-.89 2-2V5c0-1.11-.89-2-2-2zm0 5h-2V5h2v3zM4 19h16v2H4z',
+    note: 'M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z',
     keyboard: 'M20 5H4c-1.1 0-1.99.9-1.99 2L2 17c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm-9 3h2v2h-2V8zm0 3h2v2h-2v-2zM8 8h2v2H8V8zm0 3h2v2H8v-2zm-1 2H5v-2h2v2zm0-3H5V8h2v2zm9 7H8v-2h8v2zm0-4h-2v-2h2v2zm0-3h-2V8h2v2zm3 3h-2v-2h2v2zm0-3h-2V8h2v2z',
   };
   function svg(name, size = 24) {
@@ -1213,7 +1274,8 @@
     const mrMethodItem = item('mr', 'MR 방식', { page: 'mrmethod' });
     const micItem = item('mic', '마이크 선택', { page: 'micsel' });
     const pauseItem = item('hourglass', '곡 끝 점수 확인', { page: 'pause' });
-    main.append(mrMethodItem, mrLevelItem, micItem, pauseItem);
+    const keyItem = item('note', '키 조절', { page: 'key' });
+    main.append(keyItem, mrMethodItem, mrLevelItem, micItem, pauseItem);
     const syncItem = item('sync', '가사 싱크', { page: 'sync' });
     const searchItem = item('search', '가사 찾기', { page: 'search' });
     const lockItem = item('lock', '노래방 잠금', { page: 'lock' });
@@ -1316,6 +1378,53 @@
     keysBody.appendChild(keysReset);
 
     // 곡 끝 점수 확인 시간 (유튜브 '재생 속도'처럼 고르는 목록)
+    // 키 조절 (속도는 그대로, 음정만)
+    const keyBody = subPage('key', '키 조절');
+    const keyCard = (title, min, max, step, get, set, fmt, resetTo) => {
+      const card = el('div', 'ykpron-kcard');
+      const head = el('div', 'ykpron-khead');
+      const val = el('span', 'ykpron-kval');
+      const rs = el('button', 'ykpron-kreset', '↺');
+      rs.type = 'button'; rs.title = '처음 값으로';
+      rs.addEventListener('click', () => set(resetTo, true));
+      head.append(el('span', 'ykpron-ktitle', title), val, rs);
+      const row = el('div', 'ykpron-krow');
+      const minus = el('button', 'ykpron-kbtn', '−'); minus.type = 'button';
+      const plus = el('button', 'ykpron-kbtn', '+'); plus.type = 'button';
+      const sl = document.createElement('input');
+      sl.type = 'range'; sl.className = 'ykpron-kslider'; sl.min = min; sl.max = max; sl.step = step;
+      sl.addEventListener('input', () => set(+sl.value, false));
+      sl.addEventListener('change', () => set(+sl.value, true));
+      minus.addEventListener('click', () => set(get() - step, true));
+      plus.addEventListener('click', () => set(get() + step, true));
+      row.append(minus, sl, plus);
+      card.append(head, row);
+      card._sync = () => {
+        const v = get();
+        val.textContent = fmt(v);
+        if (document.activeElement !== sl) sl.value = v;
+        const pct = (v - min) / (max - min) * 100;
+        sl.style.setProperty('--ykp-fill', pct + '%');
+        rs.disabled = v === resetTo;
+      };
+      return card;
+    };
+    const semiCard = keyCard('키 (반음)', -12, 12, 1, () => keySemi, (v, save) => setKeySemi(p, v, save), keyText, 0);
+    const hzCard = keyCard('기준음 (A4)', 415, 466, 1, () => settings.keyHz || 440, (v, save) => setKeyHz(p, v, save), (v) => `${v} Hz`, 440);
+    const keepRow = el('div', 'ykpron-mi ykpron-kkeep');
+    keepRow.tabIndex = 0;
+    keepRow.setAttribute('role', 'menuitemcheckbox');
+    { const ct = el('div', 'ykpron-mi-content'); ct.appendChild(el('div', 'ykpron-switch')); keepRow.append(el('div', 'ykpron-mi-label', '다음 곡에도 같은 키 유지'), ct); }
+    keepRow.addEventListener('click', () => {
+      const on = !settings.keyKeep;
+      saveSetting('keyKeep', on);
+      if (on) saveSetting('keySemi', keySemi);
+      showToast(p, on ? `다음 곡에도 키 ${keyText(keySemi)}를 유지해요` : '곡마다 키를 따로 기억해요 (새 곡은 원키)', 2600);
+      root._refresh();
+    });
+    keyBody.append(semiCard, hzCard, keepRow,
+      el('div', 'ykpron-mhint', '속도는 그대로 두고 음정만 바꿔요. 키를 바꾸면 소리가 약 0.05초 늦게 나와요. 노래방 점수도 바뀐 키에 맞춰 매겨요. 재생 속도는 유튜브 설정(톱니)의 재생 속도를 쓰세요.'));
+
     const pauseBody = subPage('pause', '곡 끝 점수 확인');
     pauseBody.classList.add('ykpron-mlist');
     pauseBody.appendChild(el('div', 'ykpron-mhint ykpron-mhint-top', '노래방 모드에서 곡이 끝나면 다음 곡으로 넘어가기 전에 멈추고 점수를 보여 줘요.'));
@@ -1605,6 +1714,9 @@
       const ml = Sing.isScoring() && Sing.micInfo().label ? Sing.micInfo().label : (settings.micId ? settings.micLabel : '');
       micItem._val.textContent = ml ? shortMic(ml).slice(0, 14) + (shortMic(ml).length > 14 ? '…' : '') : '기본';
       for (const o of pauseOpts) o.classList.toggle('selected', o._sec === settings.scorePause);
+      semiCard._sync(); hzCard._sync();
+      keepRow.setAttribute('aria-checked', String(!!settings.keyKeep));
+      keyItem._val.textContent = keyText(keySemi) + ((settings.keyHz || 440) !== 440 ? ` · ${settings.keyHz}Hz` : '');
       syncLabel.textContent = `수동 조정 ${m}` + (vs.align.confident ? ` · 자동 ${vs.align.offset.toFixed(1)}초 · 합계 ${total.toFixed(1)}초` : '');
       const l = vs.lyr;
       searchItem._val.textContent = l.status === 'ready' ? (l.pkg.manual ? '직접 선택' : '찾음') : l.status === 'loading' ? '찾는 중' : l.status === 'none' ? '못 찾음' : '';
@@ -1674,7 +1786,7 @@
     const songish = i.category === 'Music' || /cover|커버|歌ってみた|노래방|live|라이브|불러/i.test(i.title || '');
     if (!songish) return;
     hintShownFor = vs.vid;
-    showToast(p, "가사를 자동으로 찾지 못했어요. 자막 버튼 옆 별 버튼 → '가사 찾기'에서 노래 제목을 검색해 보세요.", 4500);
+    showToast(p, "가사를 자동으로 찾지 못했어요. 자막 버튼 옆 별 톱니 버튼 → '가사 찾기'에서 노래 제목을 검색해 보세요.", 4500);
   }
 
   // ── 메인 루프 ──
@@ -1695,6 +1807,7 @@
     const vid = currentVideoId();
     if (vid !== vs.vid) {
       vs = newVideoState(vid);
+      loadKeyFor(p, vid);
       lastCaptionAt = 0; // 이전 곡의 자막 기록 때문에 새 곡에서 기다리지 않게
       lastRender = '';
       if (panel) panel.style.display = 'none';
@@ -1742,6 +1855,9 @@
     ['score', '노래방 모드 켜기/끄기', 'Alt+KeyK'],
     ['orig', '원문 가사 함께 켜기/끄기', ''],
     ['trans', '한국어 번역 함께 켜기/끄기', ''],
+    ['keyup', '키 올리기 (+1)', 'Alt+ArrowUp'],
+    ['keydown', '키 내리기 (−1)', 'Alt+ArrowDown'],
+    ['keyreset', '원키로 되돌리기', 'Alt+Digit0'],
     ['later', '가사 싱크 늦게 (+0.5초)', 'Alt+Comma'],
     ['earlier', '가사 싱크 빠르게 (−0.5초)', 'Alt+Period'],
     ['reset', '가사 싱크 초기화', 'Alt+Slash'],
@@ -1791,6 +1907,9 @@
       case 'score': await toggleScore(p, !Sing.isScoring(), { checked: !Sing.isScoring() }); break;
       case 'orig': saveSetting('showOrig', !settings.showOrig); showToast(p, `원문 가사 ${settings.showOrig ? '켜짐' : '꺼짐'}`); break;
       case 'trans': saveSetting('showTrans', !settings.showTrans); showToast(p, `한국어 번역 ${settings.showTrans ? '켜짐' : '꺼짐'}`); break;
+      case 'keyup': setKeySemi(p, keySemi + 1, true); break;
+      case 'keydown': setKeySemi(p, keySemi - 1, true); break;
+      case 'keyreset': setKeySemi(p, 0, true); break;
       case 'later': adjustOffset(p, 0.5); break;
       case 'earlier': adjustOffset(p, -0.5); break;
       case 'reset': adjustOffset(p, 0); break;

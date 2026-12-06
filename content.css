@@ -175,3 +175,20 @@
 .ykpron-gear .ykpron-gear-teeth { transform-origin: 12px 12px; transition: transform .3s; }
 .ykpron-gear[aria-expanded="true"] .ykpron-gear-teeth { transform: rotate(30deg); }
 .ykpron-onoff[data-on="false"] .ykpron-logo-star { opacity: .55; }
+/* 키 조절 화면 */
+.ykpron-kcard { margin: 6px 12px 8px; padding: 10px 12px 8px; border-radius: 12px; background: rgba(255,255,255,.07); }
+.ykpron-khead { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.ykpron-ktitle { flex: 1 1 auto; font-size: 13px; font-weight: 600; color: #fff; }
+.ykpron-kval { font-size: 14px; font-weight: 700; color: #fff; min-width: 56px; text-align: center; }
+.ykpron-kreset { width: 28px; height: 28px; border: 0; border-radius: 50%; background: transparent; color: #fff; font-size: 16px; cursor: pointer; }
+.ykpron-kreset:hover:not(:disabled) { background: rgba(255,255,255,.12); }
+.ykpron-kreset:disabled { opacity: .3; cursor: default; }
+.ykpron-krow { display: flex; align-items: center; gap: 8px; }
+.ykpron-kbtn { flex: 0 0 auto; width: 30px; height: 30px; border: 0; border-radius: 50%; background: transparent; color: #fff; font: 400 22px/1 Roboto, sans-serif; cursor: pointer; }
+.ykpron-kbtn:hover { background: rgba(255,255,255,.12); }
+.ykpron-kslider { flex: 1 1 auto; -webkit-appearance: none; appearance: none; height: 4px; border-radius: 2px; margin: 0; cursor: pointer;
+  background: linear-gradient(90deg, #9aa3ff, #f0b3dc) 0 0 / var(--ykp-fill, 50%) 100% no-repeat, rgba(255,255,255,.2); }
+.ykpron-kslider::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 3px rgba(185,162,242,.45); }
+.ykpron-kslider:focus { outline: none; }
+.ykpron-kkeep { margin: 2px 0; }
+.ykpron-kkeep .ykpron-mi-label { padding-left: 16px; }
