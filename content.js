@@ -2571,6 +2571,7 @@
       vs = newVideoState(vid);
       loadKeyFor(p, vid);
       loadMarks(vid);
+      if (vid) loadManualOffset(); // 계정에 저장된 이 영상의 가사 싱크를 미리 불러 둔다
       lastCaptionAt = 0; // 이전 곡의 자막 기록 때문에 새 곡에서 기다리지 않게
       lastRender = '';
       if (panel) panel.style.display = 'none';
