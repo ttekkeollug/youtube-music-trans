@@ -12,6 +12,11 @@
     aiConsent: false, // AI 모델(약 180MB) 내려받기에 동의했는지
     micId: '', micLabel: '', // 노래방 모드에서 쓸 마이크 ('' = 기본 마이크)
     shortcuts: {}, // 사용자가 바꾼 단축키 (동작 → 'Alt+KeyS' 형식, ''=끔). 비어 있으면 기본값
+    lyricFont: 'default', // 가사 글꼴
+    lyricOutline: false, // 배경 상자 대신 테두리 글씨
+    karaOn: false, // 박자 따라 색칠
+    karaMember: 'yuni', // 칠하는 색 (멤버 또는 custom)
+    karaCustom: '#ff9ff3',
     keyTourDone: false, // 키·속도·구간 반복 살펴보기 배너를 닫았는지
     keyHz: 440, // 키 조절: 기준음(A4) 주파수
     keyKeep: false, // 키 조절: 다음 곡에도 같은 키 유지
@@ -348,12 +353,14 @@
     const cue = T.activeCue(o.cues, now);
     if (!cue) return null;
     // 원어가 한국어면 그 줄 자체가 한국어 발음
-    if (/^ko/i.test(o.lang || '')) return settings.showPron ? [['ykpron-pron', cue.text]] : null;
+    const kk = karaTiming(cue.t, cue.e, cue.text, cue.w);
+    if (/^ko/i.test(o.lang || '')) { if (!settings.showPron) return null; const r = [['ykpron-pron', cue.text]]; r.k = kk; return r; }
     const res = cache.get(cue.text);
     if (!res) { request(cue.text, true, (o.lang || '').split('-')[0] === 'ja' ? 'ja' : ''); return null; }
     const out = [];
     if (settings.showPron && res.pron) out.push(['ykpron-pron', res.pron]);
     if (settings.showOrig && res.pron && res.pron !== cue.text) out.push(['ykpron-orig', cue.text]);
+    out.k = kk;
     return out;
   }
 
@@ -380,8 +387,15 @@
       off = a.status === 'done' && a.confident ? a.offset : 0;
     }
     loadManualOffset();
-    const idx = T.lineAtTime(pkg.lines, now, off + vs.manualOffset);
-    return idx >= 0 ? lyricLines(pkg.lines[idx], withTrans) : null;
+    const o = off + vs.manualOffset;
+    const idx = T.lineAtTime(pkg.lines, now, o);
+    if (idx < 0) return null;
+    const L = pkg.lines[idx];
+    const out = lyricLines(L, withTrans);
+    let next = null;
+    for (let j = idx + 1; j < pkg.lines.length; j++) if (typeof pkg.lines[j].t === 'number' && pkg.lines[j].t > L.t) { next = pkg.lines[j].t; break; }
+    out.k = karaTiming(L.t + o, next != null ? next + o : L.t + o + 8, L.pron || L.text);
+    return out;
   }
 
   // 글자로 본 자막 언어 (가사 언어와 비교용)
@@ -426,6 +440,8 @@
   function captionLines(p, text) {
     const video = p.querySelector('video');
     const now = video ? video.currentTime : undefined;
+    // 박자 색칠용: 이 자막이 처음 보인 시각 (자동 자막처럼 글자가 늘어나는 동안은 그대로)
+    if (typeof now === 'number' && (!capSeen.text || !text.startsWith(capSeen.text) || now < capSeen.at - 0.5 || now > capSeen.at + 30)) capSeen = { text, at: now };
     if (settings.lyricsMode && RE_HANGUL.test(text)) {
       const st = ensureLyrics(p);
       if (st.status === 'ready' && sungInKoreanButForeignLyrics(st.pkg)) return null; // 한국어로 부른 영상: 자막이 곧 가사
@@ -482,8 +498,11 @@
     const out = [];
     if (settings.showPron && res.pron) out.push(['ykpron-pron', res.pron]);
     if (settings.showTrans && res.translation) out.push(['ykpron-trans', res.translation]);
+    // 화면 자막은 끝 시각을 모르니 처음 보인 시각부터 글자 수로 어림
+    if (typeof now === 'number') out.k = karaTiming(capSeen.at, capSeen.at + 30, res.pron || text, null, 0.3);
     return out;
   }
+  let capSeen = { text: '', at: 0 };
 
   // 자막이 꺼져 있거나 없는 영상에서 보여 줄 줄
   function noCaptionLines(p) {
@@ -502,6 +521,106 @@
     if (settings.noCapAsr || i.category === 'Music') return origLines(now);
     return null;
   }
+
+  // ── 가사 글꼴 · 박자 따라 색칠 ──
+  const LYRIC_FONTS = [
+    ['default', '기본 (유튜브 자막 글꼴)', null],
+    ['jua', '주아 · 둥글고 굵게', ['YKP Fredoka', 'YKP Jua']],
+    ['dohyeon', '도현 · 반듯한 제목체', ['YKP DoHyeon']],
+    ['blackhansans', '검은고딕 · 아주 굵게', ['YKP BlackHanSans']],
+    ['gaegu', '개구 · 손글씨', ['YKP Gaegu']],
+  ];
+  const FONT_FILES = { 'YKP Jua': 'jua', 'YKP Fredoka': 'fredoka', 'YKP DoHyeon': 'dohyeon', 'YKP BlackHanSans': 'blackhansans', 'YKP Gaegu': 'gaegu' };
+  // 스텔라이브 멤버 대표 색 (공개 프로필 기준 · 멤버마다 상황에 따라 조금씩 다르게 쓰기도 함)
+  const STEL_COLORS = [
+    ['yuni', '유니', '#6D78E2'], ['huya', '후야', '#59467C'],
+    ['hina', '히나', '#D8706F'], ['mashiro', '마시로', '#525054'], ['lize', '리제', '#8C2830'], ['tabi', '타비', '#97C3E7'],
+    ['shibuki', '시부키', '#BDA4E4'], ['rin', '린', '#3B64BA'], ['nana', '나나', '#D17C85'], ['riko', '리코', '#AECEA9'],
+    ['gangzi', '강지', '#3B52BF'],
+  ];
+  const fontLoads = {};
+  function loadFont(fam) {
+    if (fontLoads[fam]) return fontLoads[fam];
+    fontLoads[fam] = fetch(chrome.runtime.getURL('fonts/' + FONT_FILES[fam] + '.woff2'))
+      .then((r) => r.arrayBuffer())
+      .then((buf) => { const f = new FontFace(fam, buf); document.fonts.add(f); return f.load(); })
+      .then(() => { lastRender = ''; schedule(); })
+      .catch(() => { delete fontLoads[fam]; });
+    return fontLoads[fam];
+  }
+  function fontStack(id) {
+    const f = LYRIC_FONTS.find((x) => x[0] === id);
+    if (!f || !f[2]) return '';
+    f[2].forEach(loadFont);
+    return f[2].map((n) => `"${n}"`).join(', ') + ', "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif';
+  }
+  const karaColor = () => {
+    if (settings.karaMember === 'custom') return settings.karaCustom || '#ff9ff3';
+    const m = STEL_COLORS.find((x) => x[0] === settings.karaMember);
+    return m ? m[2] : STEL_COLORS[0][2];
+  };
+  const isDark = (hex) => {
+    const m = /^#?([0-9a-f]{6})$/i.exec(hex || '');
+    if (!m) return false;
+    const n = parseInt(m[1], 16), r = (n >> 16) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255;
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.38;
+  };
+  // 부르는 글자 수(공백 제외)
+  const sylCount = (str) => String(str || '').replace(/[\s.,!?'"“”‘’()\[\]「」『』、。・…~\-–—]/g, '').length || 1;
+  /**
+   * 한 줄의 색칠 시간표. 다음 줄까지 간주가 길면 글자 수로 실제 부르는 길이를 어림한다.
+   * words(자동 자막 단어 시각)가 있으면 단어마다 그 시각에 맞춰 칠한다.
+   */
+  function karaTiming(start, end, text, words, perSyl) {
+    if (!isFinite(start)) return null;
+    const n = sylCount(text);
+    const sung = Math.max(0.4, Math.min(end - start, n * (perSyl || 0.55) + 1.0));
+    const k = { start, end: start + sung };
+    if (words && words.length > 1) {
+      const tot = words.reduce((a, w) => a + Math.max(1, w.n), 0);
+      let acc = 0;
+      k.words = words.map((w, i) => {
+        const nx = words[i + 1];
+        const len = Math.max(1, w.n);
+        const wEnd = nx ? Math.min(nx.t, w.t + len * 0.6 + 0.3) : Math.min(k.end, w.t + len * 0.6 + 0.3);
+        const o = { t: w.t, e: Math.max(w.t + 0.05, wEnd), f0: acc / tot, f1: (acc + len) / tot };
+        acc += len;
+        return o;
+      });
+    }
+    return k;
+  }
+  // 지금 몇 %까지 불렀는지 (0~1)
+  function karaProgress(k, now) {
+    if (!k) return 1;
+    if (k.words) {
+      const w = k.words;
+      if (now < w[0].t) return 0;
+      for (let i = w.length - 1; i >= 0; i--) {
+        if (now >= w[i].t) return w[i].f0 + (w[i].f1 - w[i].f0) * Math.min(1, (now - w[i].t) / (w[i].e - w[i].t));
+      }
+      return 0;
+    }
+    return Math.max(0, Math.min(1, (now - k.start) / (k.end - k.start)));
+  }
+  let karaSpans = null, karaK = null, karaRaf = 0;
+  function karaTick() {
+    karaRaf = 0;
+    if (!karaSpans || !overlay || overlay.style.display === 'none' || !player) return;
+    const v = player.querySelector('video');
+    if (!v) return;
+    const prog = karaProgress(karaK, v.currentTime);
+    const pos = prog * karaSpans.n;
+    for (const sp of karaSpans.list) {
+      // 글자마다 자기 차례에 왼쪽부터 칠해진다 (부드럽게 가속·감속)
+      let f = Math.max(0, Math.min(1, pos - sp.i));
+      f = f * f * (3 - 2 * f);
+      const q = Math.round(f * 100);
+      if (sp.q !== q) { sp.q = q; sp.el.style.setProperty('--f', q + '%'); }
+    }
+    if (!v.paused || prog < 1) karaRaf = requestAnimationFrame(karaTick);
+  }
+  function karaStart() { if (!karaRaf) karaRaf = requestAnimationFrame(karaTick); }
 
   // ── 표시 ──
   function ensureOverlay(p) {
@@ -538,21 +657,51 @@
   function paint(p, lines, size) {
     const el = ensureOverlay(p);
     const pr = p.getBoundingClientRect();
-    const key = JSON.stringify([lines, size, settings.color, Math.round(pr.width)]);
+    const kara = !!settings.karaOn;
+    const font = fontStack(settings.lyricFont);
+    const outline = kara || settings.lyricOutline;
+    const kc = karaColor();
+    const key = JSON.stringify([lines, size, settings.color, Math.round(pr.width), kara, font, outline, kc]);
     if (key !== lastRender) {
       lastRender = key;
       el.textContent = '';
-      for (const [cls, str] of lines) {
+      karaSpans = null;
+      // 칠할 줄: 발음 줄(없으면 첫 줄)
+      const ki = kara ? Math.max(0, lines.findIndex((l) => l[0] === 'ykpron-pron')) : -1;
+      lines.forEach(([cls, str], li) => {
         const div = document.createElement('div');
         div.className = cls;
-        div.textContent = str;
+        if (li === ki) {
+          div.classList.add('ykpron-kline');
+          const list = [];
+          let i = 0;
+          // 글자 단위로 나눠 차례대로 칠한다 (공백·문장부호는 박자에 세지 않음)
+          for (const ch of Array.from(str)) {
+            const sp = document.createElement('span');
+            sp.className = 'ykpron-kc';
+            sp.textContent = ch;
+            div.appendChild(sp);
+            if (sylCount(ch) === 1 && !/^[\s.,!?'"“”‘’()\[\]「」『』、。・…~\-–—]$/.test(ch)) { list.push({ el: sp, i, q: -1 }); i++; }
+            else list.push({ el: sp, i: i - 0.001, q: -1 });
+          }
+          karaSpans = { list, n: Math.max(1, i) };
+        } else div.textContent = str;
         el.appendChild(div);
-      }
+      });
       el.style.fontSize = size + 'px';
       el.style.setProperty('--ykpron-color', settings.color || '#ffe066');
+      el.style.setProperty('--ykp-kf', kc);
+      el.style.setProperty('--ykp-ol', Math.max(1, Math.round(size * 0.06)) + 'px');
+      el.style.fontFamily = font || '';
+      el.classList.toggle('ykpron-styled', !!outline);
+      el.classList.toggle('ykpron-kara', kara);
+      el.classList.toggle('ykpron-kdark', kara && isDark(kc));
       el.style.maxWidth = Math.round(pr.width * 0.92) + 'px';
     }
+    karaK = lines.k || null;
+    el.classList.toggle('ykpron-knotime', kara && !karaK);
     el.style.display = 'block';
+    if (karaSpans) karaStart();
     return { el, pr };
   }
 
@@ -1356,6 +1505,7 @@
     hourglass: 'M6 2v6h.01L6 8.01 10 12l-4 4 .01.01H6V22h12v-5.99h-.01L18 16l-4-4 4-3.99-.01-.01H18V2H6zm10 14.5V20H8v-3.5l4-4 4 4zm-4-5-4-4V4h8v3.5l-4 4z',
     check: 'M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z',
     cafe: 'M20 3H4v10c0 2.21 1.79 4 4 4h6c2.21 0 4-1.79 4-4v-3h2c1.11 0 2-.89 2-2V5c0-1.11-.89-2-2-2zm0 5h-2V5h2v3zM4 19h16v2H4z',
+    brush: 'M7 14c-1.66 0-3 1.34-3 3 0 1.31-1.16 2-2 2 .92 1.22 2.49 2 4 2 2.21 0 4-1.79 4-4 0-1.66-1.34-3-3-3zm13.71-9.37l-1.34-1.34a.996.996 0 0 0-1.41 0L9 12.25 11.75 15l8.96-8.96a.996.996 0 0 0 0-1.41z',
     note: 'M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z',
     keyboard: 'M20 5H4c-1.1 0-1.99.9-1.99 2L2 17c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm-9 3h2v2h-2V8zm0 3h2v2h-2v-2zM8 8h2v2H8V8zm0 3h2v2H8v-2zm-1 2H5v-2h2v2zm0-3H5V8h2v2zm9 7H8v-2h8v2zm0-4h-2v-2h2v2zm0-3h-2V8h2v2zm3 3h-2v-2h2v2zm0-3h-2V8h2v2z',
   };
@@ -1474,10 +1624,12 @@
       await fn(p, box.checked, box);
       it._sync();
     };
+    const lsItem = item('brush', '가사 글꼴 · 색칠', { page: 'lstyle' });
     main.append(
       item('subs', '노래 발음·가사 자막', { toggle: setting('subsOn'), isOn: () => settings.subsOn }),
       item('orig', '원문 가사도 함께', { toggle: setting('showOrig'), isOn: () => settings.showOrig }),
       item('trans', '한국어 번역도 함께', { toggle: setting('showTrans'), isOn: () => settings.showTrans }),
+      lsItem,
       el('div', 'ykpron-mi-sep'),
       item('mr', 'MR 모드', { toggle: kara(toggleMR, () => Sing.isMR()), isOn: () => Sing.isMR(), locked: isLocked }),
       item('mic', '노래방 모드', { toggle: kara(toggleScore, () => Sing.isScoring()), isOn: () => Sing.isScoring(), locked: isLocked }),
@@ -1838,6 +1990,85 @@
     root._keyRefresh = keyRefresh;
     root._page = () => current;
 
+    // 가사 글꼴 · 박자 따라 색칠
+    const lsBody = subPage('lstyle', '가사 글꼴 · 색칠');
+    const pv = el('div', 'ykpron-lpreview');
+    const pvOv = el('div', 'ykpron-overlay');
+    const pvLine = el('div', 'ykpron-pron ykpron-kline');
+    const pvOrig = el('div', 'ykpron-orig', 'hoshi ga hajimaru basho');
+    const PV_TEXT = '별이 시작되는 곳에서';
+    const pvSpans = Array.from(PV_TEXT).map((ch) => { const sp = el('span', 'ykpron-kc', ch); pvLine.appendChild(sp); return sp; });
+    pvOv.append(pvLine, pvOrig);
+    pv.appendChild(pvOv);
+    let pvT0 = performance.now();
+    const pvAnim = () => {
+      if (!root.isConnected || root.style.display !== 'block' || current !== 'lstyle') { pvAnim.raf = 0; return; }
+      const n = pvSpans.filter((s) => s.textContent.trim()).length;
+      const pos = (((performance.now() - pvT0) / 1000) % 4.5) / 3.2 * n;
+      let i = 0;
+      for (const sp of pvSpans) {
+        if (!sp.textContent.trim()) { sp.style.setProperty('--f', pos >= i ? '100%' : '0%'); continue; }
+        let f = Math.max(0, Math.min(1, pos - i)); f = f * f * (3 - 2 * f);
+        sp.style.setProperty('--f', (settings.karaOn ? Math.round(f * 100) : 100) + '%');
+        i++;
+      }
+      pvAnim.raf = requestAnimationFrame(pvAnim);
+    };
+    const pvSync = () => {
+      const kara = !!settings.karaOn, kc = karaColor();
+      pvOv.className = 'ykpron-overlay' + (kara || settings.lyricOutline ? ' ykpron-styled' : '') + (kara ? ' ykpron-kara' : '') + (kara && isDark(kc) ? ' ykpron-kdark' : '');
+      pvOv.style.fontFamily = fontStack(settings.lyricFont) || '';
+      pvOv.style.setProperty('--ykp-kf', kara ? kc : (settings.color || '#ffe066'));
+      pvOv.style.setProperty('--ykpron-color', settings.color || '#ffe066');
+      pvOv.style.setProperty('--ykp-ol', '2px');
+      if (!pvAnim.raf && current === 'lstyle') { pvT0 = performance.now(); pvAnim.raf = requestAnimationFrame(pvAnim); }
+    };
+    const karaRow = item('brush', '박자 따라 색칠', { toggle: (it) => { saveSetting('karaOn', !settings.karaOn); showToast(p, settings.karaOn ? '🎤 부르는 박자에 맞춰 가사가 칠해져요' : '박자 색칠 꺼짐', 2000); root._refresh(); }, isOn: () => !!settings.karaOn });
+    const outlineRow = item('subs', '배경 상자 없이 테두리 글씨', { toggle: () => { saveSetting('lyricOutline', !settings.lyricOutline); root._refresh(); }, isOn: () => !!(settings.lyricOutline || settings.karaOn) });
+    lsBody.append(pv, karaRow, outlineRow, el('div', 'ykpron-lsec', '칠하는 색 · 스텔라이브 멤버'));
+    const sw = el('div', 'ykpron-lswatches');
+    const swBtns = [];
+    for (const [id, name, hex] of STEL_COLORS) {
+      const b = el('button', 'ykpron-lsw'); b.type = 'button'; b.title = `${name} ${hex}`;
+      const dot = el('i'); dot.style.background = hex;
+      b.append(dot, el('span', '', name));
+      b.addEventListener('click', () => { saveSetting('karaMember', id); if (!settings.karaOn) saveSetting('karaOn', true); showToast(p, `🎨 ${name} 색으로 칠해요`, 1600); root._refresh(); });
+      b._id = id; swBtns.push(b); sw.appendChild(b);
+    }
+    { // 직접 고르기
+      const b = el('button', 'ykpron-lsw'); b.type = 'button'; b.title = '직접 고르기';
+      const dot = el('i');
+      const pick = document.createElement('input'); pick.type = 'color';
+      b.append(dot, el('span', '', '직접'), pick);
+      b.addEventListener('click', () => { pick.value = settings.karaCustom || '#ff9ff3'; pick.click(); });
+      pick.addEventListener('input', () => { settings.karaCustom = pick.value; settings.karaMember = 'custom'; root._refresh(); });
+      pick.addEventListener('change', () => { saveSetting('karaCustom', pick.value); saveSetting('karaMember', 'custom'); if (!settings.karaOn) saveSetting('karaOn', true); root._refresh(); });
+      b._id = 'custom'; b._dot = dot; swBtns.push(b); sw.appendChild(b);
+    }
+    lsBody.append(sw, el('div', 'ykpron-lsec', '글꼴'));
+    const fl = el('div', 'ykpron-lfonts');
+    const fontRows = [];
+    for (const [id, label, fams] of LYRIC_FONTS) {
+      const r = el('div', 'ykpron-lfont'); r.tabIndex = 0;
+      const smp = el('span', 'ykpron-lfont-sample', '가나 Aa');
+      if (fams) smp.style.fontFamily = fontStack(id);
+      const ck = el('span', 'ykpron-lfont-check'); ck.appendChild(svg('check', 18));
+      r.append(smp, el('span', '', label), ck);
+      r.addEventListener('click', () => { saveSetting('lyricFont', id); root._refresh(); });
+      r._id = id; fontRows.push(r); fl.appendChild(r);
+    }
+    lsBody.append(fl, el('div', 'ykpron-mhint', '가사 줄의 시작 시각을 기준으로, 줄 안의 글자를 부르는 속도에 맞춰 차례대로 칠해요. 자동 생성 자막처럼 단어별 시각이 있는 영상은 단어 박자에 정확히 맞춰요. 멤버 색은 공개 프로필의 대표 색이에요. 글꼴: 주아·도현·검은고딕·개구(OFL), Fredoka(OFL).'));
+    const lsRefresh = () => {
+      karaRow._sync(); outlineRow._sync();
+      outlineRow.classList.toggle('ykpron-mi-dim', !!settings.karaOn);
+      for (const b of swBtns) b.classList.toggle('selected', settings.karaMember === b._id);
+      const cb = swBtns[swBtns.length - 1]; cb._dot.style.background = settings.karaCustom || '#ff9ff3';
+      for (const r of fontRows) r.classList.toggle('selected', (settings.lyricFont || 'default') === r._id);
+      const f = LYRIC_FONTS.find((x) => x[0] === (settings.lyricFont || 'default'));
+      lsItem._val.textContent = [f ? f[1].split(' ·')[0].replace(' (유튜브 자막 글꼴)', '') : '기본', settings.karaOn ? '색칠 ' + (settings.karaMember === 'custom' ? '직접' : (STEL_COLORS.find((x) => x[0] === settings.karaMember) || STEL_COLORS[0])[1]) : ''].filter(Boolean).join(' · ');
+      pvSync();
+    };
+
     const pauseBody = subPage('pause', '곡 끝 점수 확인');
     pauseBody.classList.add('ykpron-mlist');
     pauseBody.appendChild(el('div', 'ykpron-mhint ykpron-mhint-top', '노래방 모드에서 곡이 끝나면 다음 곡으로 넘어가기 전에 멈추고 점수를 보여 줘요.'));
@@ -2128,6 +2359,7 @@
       micItem._val.textContent = ml ? shortMic(ml).slice(0, 14) + (shortMic(ml).length > 14 ? '…' : '') : '기본';
       for (const o of pauseOpts) o.classList.toggle('selected', o._sec === settings.scorePause);
       keyRefresh();
+      lsRefresh();
       syncLabel.textContent = `수동 조정 ${m}` + (vs.align.confident ? ` · 자동 ${vs.align.offset.toFixed(1)}초 · 합계 ${total.toFixed(1)}초` : '');
       const l = vs.lyr;
       searchItem._val.textContent = l.status === 'ready' ? (l.pkg.manual ? '직접 선택' : '찾음') : l.status === 'loading' ? '찾는 중' : l.status === 'none' ? '못 찾음' : '';
