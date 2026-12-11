@@ -66,6 +66,7 @@
       videoId: vd.videoId,
       title: vd.title || '',
       author: vd.author || '',
+      channelId: vd.channelId || '',
       duration: Number(vd.lengthSeconds) || 0,
       isLive: !!vd.isLive,
       category: (mf && mf.category) || '',

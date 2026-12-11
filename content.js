@@ -15,7 +15,7 @@
     lyricFont: 'default', // 가사 글꼴
     lyricOutline: false, // 배경 상자 대신 테두리 글씨
     karaOn: false, // 박자 따라 색칠
-    karaMember: 'yuni', // 칠하는 색 (멤버 또는 custom)
+    karaMember: 'auto', // 칠하는 색 (auto = 커버한 멤버 색 · 또는 멤버 id)
     karaCustom: '#ff9ff3',
     keyTourDone: false, // 키·속도·구간 반복 살펴보기 배너를 닫았는지
     keyHz: 440, // 키 조절: 기준음(A4) 주파수
@@ -588,8 +588,50 @@
     f[2].forEach(loadFont);
     return f[2].map((n) => `"${n}"`).join(', ') + ', "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif';
   }
+  // ── 자동: 커버한 멤버를 찾아 그 멤버 색으로 ──
+  // ① 멤버 개인 채널 영상이면 그 멤버 ② 공식 채널 등은 제목에 나온 멤버 이름(먼저 나온 순) ③ 못 찾으면 스텔라이브 색
+  const MEMBER_CH = { UClbYIn9LDbbFZ9w2shX3K0g: 'yuni', UC0YQnenKBCu5sGb7H61n6HA: 'huya', UC1afpiIuBDcjYlmruAa0HiA: 'hina', UC_eeSpMBz8PG4ssdBPnP07g: 'mashiro', 'UC7-m6jQLinZQWIbwm9W-1iw': 'lize', UCAHVQ44O81aehLWfy9O6Elw: 'tabi', UCYxLMfeX1CbMBll9MsGlzmw: 'shibuki', UCQmcltnre6aG9SkDRYZqFIg: 'rin', UCcA21_PzN1EhNe7xS4MJGsQ: 'nana', UCj0c1jUr91dTetIQP2pFeLA: 'riko', UClcSEuDF_g_6g4snw_nAavw: 'toa', UCQ6LlsI7Bbj2yhSqLMI1gGA: 'rang', UCHAr9pWGS30akL4MQCQT4uQ: 'hiyori', 'UCGSt1yNG5l-jpYRLpJ5oNtA': 'mary', UCIVFv8AiQLqM9oLHTixrNYw: 'gangzi' };
+  // 이름: 성+이름(띄어쓰기 무관)은 그대로, 짧은 이름은 앞뒤가 다른 글자가 아닐 때만 (예: '베를린'의 '린'은 제외)
+  const MEMBER_NAMES = {
+    yuni: ['아야츠노\\s*유니', '純角\\s*ユニ', 'ayatsuno\\s*yuni', '#유니', 'b:유니', 'b:ユニ', 'b:yuni'],
+    huya: ['사키하네\\s*후야', '咲羽\\s*フヤ', 'sakihane\\s*huya', 'b:후야', 'b:フヤ', 'b:huya'],
+    hina: ['시라유키\\s*히나', '白雪\\s*ひな', 'shirayuki\\s*hina', 'b:히나', 'b:ひな', 'b:hina'],
+    mashiro: ['네네코\\s*마시로', 'ねねこ\\s*ましろ', 'neneko\\s*mashiro', 'b:마시로', 'b:ましろ', 'b:mashiro'],
+    lize: ['아카네\\s*리제', '朱音\\s*リゼ', 'akane\\s*lize', 'b:리제', 'b:リゼ', 'b:lize'],
+    tabi: ['아라하시\\s*타비', '荒波子\\s*タビ', 'arahashi\\s*tabi', 'b:타비', 'b:タビ', 'b:tabi'],
+    shibuki: ['텐코\\s*시부키', '天狐\\s*紫吹', 'tenko\\s*shibuki', 'b:시부키', 'b:shibuki'],
+    rin: ['아오쿠모\\s*린', '青雲\\s*凛', 'aokumo\\s*rin', 'b:린', 'b:rin'],
+    nana: ['하나코\\s*나나', '花子\\s*ナナ', 'hanako\\s*nana', 'b:나나', 'b:nana'],
+    riko: ['유즈하\\s*리코', '柚葉\\s*リコ', 'yuzuha\\s*riko', 'b:리코', 'b:riko'],
+    toa: ['시즈키\\s*토아', '紫月\\s*トア', 'shizuki\\s*toa', 'b:토아', 'b:トア', 'b:toa'],
+    rang: ['코가네\\s*랑', '琥金\\s*朗', 'cogane\\s*rang', 'kogane\\s*rang', 'b:랑', 'b:rang'],
+    hiyori: ['하나요\\s*히요리', 'hanayo\\s*hiyori', 'b:히요리', 'b:ひより', 'b:hiyori'],
+    mary: ['토키노\\s*메리', '常乃\\s*メリ', 'tokino\\s*mary', 'b:메리', 'b:メリ', 'b:mary'],
+    gangzi: ['b:강지', 'b:gangzi'],
+  };
+  const MEMBER_RE = Object.entries(MEMBER_NAMES).map(([id, pats]) => [id, pats.map((x) => (x.startsWith('b:')
+    ? new RegExp('(^|[^가-힣ぁ-んァ-ン一-龥a-z])' + x.slice(2) + '(?=$|[^가-힣ぁ-んァ-ン一-龥a-z])', 'i')
+    : new RegExp(x, 'i')))]);
+  let autoCache = { vid: '', key: '', id: null };
+  function coverMember() {
+    const i = vs.info;
+    if (!i || i.videoId !== vs.vid) return null;
+    const key = (i.channelId || '') + '|' + (i.title || '') + '|' + (i.author || '');
+    if (autoCache.vid === vs.vid && autoCache.key === key) return autoCache.id;
+    let id = MEMBER_CH[i.channelId] || null;
+    if (!id) {
+      let best = Infinity;
+      for (const src of [i.title || '', i.author || '']) {
+        for (const [mid, res] of MEMBER_RE) for (const re of res) { const m = re.exec(src); if (m && m.index < best) { best = m.index; id = mid; } }
+        if (id) break;
+      }
+    }
+    autoCache = { vid: vs.vid, key, id };
+    return id;
+  }
+  const STEL_DEFAULT = '#9AA3FF';
   const karaColor = () => {
-    if (settings.karaMember === 'custom') return settings.karaCustom || '#ff9ff3';
+    if (settings.karaMember === 'auto' || settings.karaMember === 'custom') { const id = coverMember(); const m = id && STEL_COLORS.find((x) => x[0] === id); return m ? m[2] : STEL_DEFAULT; }
     const m = STEL_COLORS.find((x) => x[0] === settings.karaMember);
     return m ? m[2] : STEL_COLORS[0][2];
   };
@@ -2158,15 +2200,12 @@
       b.addEventListener('click', async () => { if (isLocked()) { go('lock'); return; } saveSetting('karaMember', id); if (!settings.karaOn && !(await karaOnGated(true))) return; showToast(p, `🎨 ${name} 색으로 칠해요`, 1600); root._refresh(); });
       b._id = id; swBtns.push(b); sw.appendChild(b);
     }
-    { // 직접 고르기
-      const b = el('button', 'ykpron-lsw'); b.type = 'button'; b.title = '직접 고르기';
+    { // 자동: 커버한 멤버 색
+      const b = el('button', 'ykpron-lsw ykpron-lsw-auto'); b.type = 'button'; b.title = '자동: 커버한 멤버 색으로 (멤버 채널이면 그 멤버, 공식 채널이면 제목에 나온 멤버)';
       const dot = el('i');
-      const pick = document.createElement('input'); pick.type = 'color';
-      b.append(dot, el('span', '', '직접'), pick);
-      b.addEventListener('click', () => { pick.value = settings.karaCustom || '#ff9ff3'; pick.click(); });
-      pick.addEventListener('input', () => { settings.karaCustom = pick.value; settings.karaMember = 'custom'; root._refresh(); });
-      pick.addEventListener('change', async () => { saveSetting('karaCustom', pick.value); saveSetting('karaMember', 'custom'); if (!settings.karaOn) await karaOnGated(true); root._refresh(); });
-      b._id = 'custom'; b._dot = dot; swBtns.push(b); sw.appendChild(b);
+      b.append(dot, el('span', '', '자동'));
+      b.addEventListener('click', async () => { if (isLocked()) { go('lock'); return; } saveSetting('karaMember', 'auto'); if (!settings.karaOn && !(await karaOnGated(true))) return; const id = coverMember(); const m = id && STEL_COLORS.find((x) => x[0] === id); showToast(p, m ? `🎨 자동: ${m[1]} 색으로 칠해요` : '🎨 자동: 커버한 멤버를 못 찾아 스텔라이브 색으로 칠해요', 2000); root._refresh(); });
+      b._id = 'auto'; b._dot = dot; swBtns.unshift(b); sw.insertBefore(b, sw.firstChild);
     }
     lsBody.append(sw, el('div', 'ykpron-lsec', '글꼴'));
     const fl = el('div', 'ykpron-lfonts');
@@ -2180,15 +2219,18 @@
       r.addEventListener('click', () => { saveSetting('lyricFont', id); root._refresh(); });
       r._id = id; fontRows.push(r); fl.appendChild(r);
     }
-    lsBody.append(fl, el('div', 'ykpron-mhint', '⚗️ 박자 따라 색칠은 테스트 기능이에요. 보컬 소리를 분석해 음절이 시작되는 순간에 맞춰 한 글자씩 칠하고, 쉬는 곳에서는 멈춰요. MR 방식에서 AI 모델을 받아 두면 AI가 반주를 지운 보컬로 박자를 찾아 훨씬 정확해요(그만큼 컴퓨터를 조금 더 써요). 분석이 안 되는 구간은 가사 시각과 글자 수로 어림해요. 멤버 색은 공개 프로필의 대표 색이고, 4기생은 아직 공개된 색 코드가 없어 이름·디자인을 보고 고른 색이에요. 글꼴: 주아·도현·검은고딕·개구, Fredoka (모두 OFL).'));
+    lsBody.append(fl, el('div', 'ykpron-mhint', '⚗️ 박자 따라 색칠은 테스트 기능이에요. 보컬 소리를 분석해 음절이 시작되는 순간에 맞춰 한 글자씩 칠하고, 쉬는 곳에서는 멈춰요. MR 방식에서 AI 모델을 받아 두면 AI가 반주를 지운 보컬로 박자를 찾아 훨씬 정확해요(그만큼 컴퓨터를 조금 더 써요). 분석이 안 되는 구간은 가사 시각과 글자 수로 어림해요. ‘자동’은 멤버 개인 채널이면 그 멤버, 공식 채널이면 제목에 나온 멤버 색으로 칠해요(못 찾으면 스텔라이브 색). 멤버 색은 공개 프로필의 대표 색이고, 4기생은 아직 공개된 색 코드가 없어 이름·디자인을 보고 고른 색이에요. 글꼴: 주아·도현·검은고딕·개구, Fredoka (모두 OFL).'));
     const lsRefresh = () => {
       karaRow._sync(); outlineRow._sync();
       outlineRow.classList.toggle('ykpron-mi-dim', !!settings.karaOn);
-      for (const b of swBtns) b.classList.toggle('selected', settings.karaMember === b._id);
-      const cb = swBtns[swBtns.length - 1]; cb._dot.style.background = settings.karaCustom || '#ff9ff3';
+      const isAuto = settings.karaMember === 'auto' || settings.karaMember === 'custom';
+      for (const b of swBtns) b.classList.toggle('selected', isAuto ? b._id === 'auto' : settings.karaMember === b._id);
+      { const ab = swBtns.find((x) => x._id === 'auto'); const id = coverMember(); const m = id && STEL_COLORS.find((x) => x[0] === id);
+        ab._dot.style.background = m ? m[2] : 'conic-gradient(#6D78E2, #D8706F, #97C3E7, #AECEA9, #E3A53B, #BDA4E4, #6D78E2)';
+        ab.lastChild.textContent = m ? `자동·${m[1]}` : '자동'; }
       for (const r of fontRows) r.classList.toggle('selected', (settings.lyricFont || 'default') === r._id);
       const f = LYRIC_FONTS.find((x) => x[0] === (settings.lyricFont || 'default'));
-      lsItem._val.textContent = [f ? f[1].split(' ·')[0].replace(' (유튜브 자막 글꼴)', '') : '기본', settings.karaOn ? '색칠 ' + (settings.karaMember === 'custom' ? '직접' : (STEL_COLORS.find((x) => x[0] === settings.karaMember) || STEL_COLORS[0])[1]) : ''].filter(Boolean).join(' · ');
+      lsItem._val.textContent = [f ? f[1].split(' ·')[0].replace(' (유튜브 자막 글꼴)', '') : '기본', settings.karaOn ? '색칠 ' + ((settings.karaMember === 'auto' || settings.karaMember === 'custom') ? '자동' : (STEL_COLORS.find((x) => x[0] === settings.karaMember) || STEL_COLORS[0])[1]) : ''].filter(Boolean).join(' · ');
       pvSync();
     };
 
