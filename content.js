@@ -295,15 +295,38 @@
     return a;
   }
 
+  // 가사 싱크(직접 맞춘 시간차)는 영상마다 기억하고, 크롬 동기화(chrome.storage.sync)로 같은 구글 계정의 다른 컴퓨터에서도 이어진다
+  const SYNC_OFFS = 'syncOffs';
   function loadManualOffset() {
     if (vs.manualLoaded) return;
     vs.manualLoaded = true;
     const mine = vs;
     try {
-      chrome.storage.local.get('off:' + vs.vid, (r) => {
-        if (mine !== vs || chrome.runtime.lastError) return;
-        const v = Number(r && r['off:' + mine.vid]);
-        if (isFinite(v)) mine.manualOffset = v;
+      chrome.storage.sync.get(SYNC_OFFS, (o) => {
+        if (mine !== vs) return;
+        const map = (!chrome.runtime.lastError && o && o[SYNC_OFFS]) || {};
+        if (Object.prototype.hasOwnProperty.call(map, mine.vid)) { const v = Number(map[mine.vid]); if (isFinite(v)) mine.manualOffset = v; return; }
+        // 예전 버전(이 컴퓨터에만 저장)에서 옮겨 오기
+        chrome.storage.local.get('off:' + mine.vid, (r) => {
+          if (mine !== vs || chrome.runtime.lastError) return;
+          const v = Number(r && r['off:' + mine.vid]);
+          if (isFinite(v) && v) { mine.manualOffset = v; saveManualOffset(mine.vid, v); }
+        });
+      });
+    } catch (e) { /* 무시 */ }
+  }
+  function saveManualOffset(vid, v) {
+    if (!vid) return;
+    try { chrome.storage.local.set({ ['off:' + vid]: v }); } catch (e) { /* 무시 */ }
+    try {
+      chrome.storage.sync.get(SYNC_OFFS, (o) => {
+        const map = (!chrome.runtime.lastError && o && o[SYNC_OFFS]) || {};
+        delete map[vid];
+        if (v) map[vid] = Math.round(v * 10) / 10; // 맨 뒤에 넣어 최근 순서 유지
+        const keys = Object.keys(map);
+        // 동기화 저장 칸 한도(항목당 8KB) 안에서 최근 300개 영상만
+        for (let i = 0; i < keys.length - 300; i++) delete map[keys[i]];
+        chrome.storage.sync.set({ [SYNC_OFFS]: map });
       });
     } catch (e) { /* 무시 */ }
   }
@@ -596,16 +619,29 @@
       const from = Math.max(0, w.start - 0.3);
       const open = w.limit - w.start > 25; // 줄 끝(다음 줄 시작)을 모름
       const to = open ? w.start + w.n * 0.6 + 2 : Math.min(w.limit + 0.2, w.start + w.n * 0.9 + 3);
-      const r = await AiMR.range(w.vid, from, to);
+      // AI가 분리해 둔 깨끗한 보컬이 있으면 그걸로(정확), 없으면 원곡에서 가운데 소리로(근사)
+      let r = AiMR.vocalRange ? AiMR.vocalRange(w.vid, from, to) : null;
+      const kind = r ? 'vocal' : 'mix';
+      if (!r) r = await AiMR.range(w.vid, from, to);
       let res = null;
       if (r && r.buf && w.vid === vs.vid) res = globalThis.YKVocalSync.syllables(r.buf, r.start, from, to, w.n, open);
       // 보컬이 너무 일찍(줄 시작 0.6초 전) 잡히면 앞 줄 소리 → 버림
       if (res && res.starts[0] < w.start - 0.6) res = null;
-      vsCache.set(w.key, res ? { status: 'ok', starts: res.starts, end: res.end } : { status: 'none' });
+      vsCache.set(w.key, res ? { status: 'ok', kind, from, to, starts: res.starts, end: res.end } : { status: 'none', kind, from, to, at: Date.now() });
     } catch (e) { vsCache.set(w.key, { status: 'none' }); }
     vsBusy = false;
     if (vsCache.size > 400) vsCache.delete(vsCache.keys().next().value);
     pumpVocal();
+  }
+  // 박자 색칠이 켜져 있고 AI 모델을 받아 둔 사용자면, AI로 보컬을 미리 분리해 박자를 정확히 찾는다
+  let vocalWantOn = null;
+  function syncVocalWant() {
+    if (!AiMR || !AiMR.setVocalWant) return;
+    if (settings.karaOn && settings.subsOn) karaAllowed(); // 구독 확인이 아직이면 시작
+    const st = Pass && Pass.cached();
+    const want = !!(settings.karaOn && settings.subsOn && settings.aiConsent && st && st.ok);
+    if (want !== vocalWantOn) { vocalWantOn = want; AiMR.setVocalWant(want); }
+    if (want && AiMR.state().ai === 'off') AiMR.initAI();
   }
   const isDark = (hex) => {
     const m = /^#?([0-9a-f]{6})$/i.exec(hex || '');
@@ -626,8 +662,10 @@
     const k = { start, end: start + sung };
     if (settings.karaOn && vs.vid) {
       const key = vocalKey(start, n);
-      const c = vsCache.get(key);
-      if (c && c.status === 'ok') { k.syl = c.starts; k.sylEnd = c.end; return k; }
+      let c = vsCache.get(key);
+      // 원곡으로 근사했던 줄도, 그 사이 AI 보컬이 준비됐으면 다시 분석
+      if (c && c.kind === 'mix' && c.status !== 'busy' && AiMR && AiMR.vocalRange && AiMR.vocalRange(vs.vid, c.from, c.to)) { vsCache.delete(key); c = null; }
+      if (c && c.status === 'ok') { k.syl = c.starts; k.sylEnd = c.end; k.src = c.kind; return k; }
       if (!c) requestVocal(key, start, end, n);
     }
     if (words && words.length > 1) {
@@ -1064,7 +1102,7 @@
   function adjustOffset(p, d) {
     vs.manualLoaded = true;
     vs.manualOffset = d ? Math.round((vs.manualOffset + d) * 10) / 10 : 0;
-    try { chrome.storage.local.set({ ['off:' + vs.vid]: vs.manualOffset }); } catch (err) { /* 무시 */ }
+    saveManualOffset(vs.vid, vs.manualOffset);
     const total = (vs.align.offset || 0) + vs.manualOffset;
     showToast(p, `가사 싱크 ${vs.manualOffset >= 0 ? '+' : ''}${vs.manualOffset.toFixed(1)}초 (합계 ${total.toFixed(1)}초)`);
     if (panel && panel._refresh) panel._refresh();
@@ -2104,7 +2142,7 @@
       saveSetting('karaOn', on);
       return true;
     };
-    const karaRow = item('brush', '박자 따라 색칠', { toggle: async () => { if (await karaOnGated(!settings.karaOn)) showToast(p, settings.karaOn ? '🎤 부르는 박자에 맞춰 가사가 칠해져요' : '박자 색칠 꺼짐', 2000); root._refresh(); }, isOn: () => !!settings.karaOn && !isLocked(), locked: isLocked });
+    const karaRow = item('brush', '박자 따라 색칠 (테스트)', { toggle: async () => { if (await karaOnGated(!settings.karaOn)) showToast(p, settings.karaOn ? '🎤 박자 따라 색칠 (테스트 기능) 켜짐' : '박자 색칠 꺼짐', 2000); root._refresh(); }, isOn: () => !!settings.karaOn && !isLocked(), locked: isLocked });
     const outlineRow = item('subs', '배경 상자 없이 테두리 글씨', { toggle: () => { saveSetting('lyricOutline', !settings.lyricOutline); root._refresh(); }, isOn: () => !!(settings.lyricOutline || settings.karaOn) });
     lsBody.append(pv, karaRow, outlineRow, el('div', 'ykpron-lsec', '칠하는 색 · 멤버 색 (색칠은 구독자 전용)'));
     const sw = el('div', 'ykpron-lswatches');
@@ -2138,7 +2176,7 @@
       r.addEventListener('click', () => { saveSetting('lyricFont', id); root._refresh(); });
       r._id = id; fontRows.push(r); fl.appendChild(r);
     }
-    lsBody.append(fl, el('div', 'ykpron-mhint', '원곡에서 보컬 소리를 분석해 음절이 시작되는 순간에 맞춰 한 글자씩 칠해요(쉬는 곳에서는 멈춤). 분석이 안 되는 구간은 가사 시각과 글자 수로 어림해요. 멤버 색은 공개 프로필의 대표 색이고, 4기생은 아직 공개된 색 코드가 없어 이름·디자인을 보고 고른 색이에요. 글꼴: 주아·도현·검은고딕·개구, Fredoka (모두 OFL).'));
+    lsBody.append(fl, el('div', 'ykpron-mhint', '⚗️ 박자 따라 색칠은 테스트 기능이에요. 보컬 소리를 분석해 음절이 시작되는 순간에 맞춰 한 글자씩 칠하고, 쉬는 곳에서는 멈춰요. MR 방식에서 AI 모델을 받아 두면 AI가 반주를 지운 보컬로 박자를 찾아 훨씬 정확해요(그만큼 컴퓨터를 조금 더 써요). 분석이 안 되는 구간은 가사 시각과 글자 수로 어림해요. 멤버 색은 공개 프로필의 대표 색이고, 4기생은 아직 공개된 색 코드가 없어 이름·디자인을 보고 고른 색이에요. 글꼴: 주아·도현·검은고딕·개구, Fredoka (모두 OFL).'));
     const lsRefresh = () => {
       karaRow._sync(); outlineRow._sync();
       outlineRow.classList.toggle('ykpron-mi-dim', !!settings.karaOn);
@@ -2414,7 +2452,7 @@
       const total = (vs.align.offset || 0) + vs.manualOffset;
       const m = `${vs.manualOffset >= 0 ? '+' : ''}${vs.manualOffset.toFixed(1)}초`;
       syncItem._val.textContent = m;
-      syncHint.textContent = `단축키: ${comboLabel(keyOf('later'))} 늦게 · ${comboLabel(keyOf('earlier'))} 빠르게 · ${comboLabel(keyOf('reset'))} 초기화 (설정 → 단축키에서 바꿀 수 있어요)`;
+      syncHint.textContent = `맞춘 싱크는 영상마다 기억하고, 크롬에 로그인한 같은 구글 계정이면 다른 컴퓨터에서도 그대로 이어져요(크롬 동기화). 단축키: ${comboLabel(keyOf('later'))} 늦게 · ${comboLabel(keyOf('earlier'))} 빠르게 · ${comboLabel(keyOf('reset'))} 초기화`;
       pauseItem._val.textContent = pauseLabel(settings.scorePause);
       for (const r of keyRows) if (!r.classList.contains('capturing')) r._val.textContent = comboLabel(keyOf(r._id));
 
@@ -2540,6 +2578,7 @@
     ensureButton(p);
     ensureSettingsItem(p);
     renderSing(p);
+    syncVocalWant();
     if (vid) {
       refreshInfo();
       if (settings.subsOn) prefetchNext(p);
