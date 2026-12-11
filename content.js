@@ -572,7 +572,7 @@
     ['yuni', '유니', '#6D78E2'], ['huya', '후야', '#59467C'],
     ['hina', '히나', '#D8706F'], ['mashiro', '마시로', '#525054'], ['lize', '리제', '#8C2830'], ['tabi', '타비', '#97C3E7'],
     ['shibuki', '시부키', '#BDA4E4'], ['rin', '린', '#3B64BA'], ['nana', '나나', '#D17C85'], ['riko', '리코', '#AECEA9'],
-    ['toa', '토아', '#8E5BD0', true], ['rang', '랑', '#E3A53B', true], ['hiyori', '히요리', '#E5607A', true], ['mary', '메리', '#9B8BC4', true],
+    ['toa', '토아', '#8E5BD0', true], ['rang', '랑', '#E3A53B', true], ['hiyori', '히요리', '#F28DAE', true], ['mary', '메리', '#F2C94C', true],
     ['gangzi', '강지', '#3B52BF'],
   ];
   const fontLoads = {};
