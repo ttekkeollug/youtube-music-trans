@@ -17,6 +17,9 @@
     karaOn: false, // 박자 따라 색칠
     karaMember: 'yuni', // 칠하는 색 (멤버 또는 custom)
     karaCustom: '#ff9ff3',
+    karaShift: 0, // 색칠 타이밍 보정(초, +면 늦게)
+    karaOl: 1, // 테두리 두께 배율
+    secOpen: {}, // 설정 구역 접힘 상태
     keyTourDone: false, // 키·속도·구간 반복 살펴보기 배너를 닫았는지
     keyHz: 440, // 키 조절: 기준음(A4) 주파수
     keyKeep: false, // 키 조절: 다음 곡에도 같은 키 유지
@@ -711,7 +714,7 @@
     if (!karaSpans || !overlay || overlay.style.display === 'none' || !player) return;
     const v = player.querySelector('video');
     if (!v) return;
-    const prog = karaProgress(karaK, v.currentTime);
+    const prog = karaProgress(karaK, v.currentTime - (Number(settings.karaShift) || 0));
     const pos = prog * karaSpans.n;
     for (const sp of karaSpans.list) {
       // 글자마다 자기 차례에 왼쪽부터 칠해진다 (부드럽게 가속·감속)
@@ -763,7 +766,7 @@
     const font = fontStack(settings.lyricFont);
     const outline = kara || settings.lyricOutline;
     const kc = karaColor();
-    const key = JSON.stringify([lines, size, settings.color, Math.round(pr.width), kara, font, outline, kc]);
+    const key = JSON.stringify([lines, size, settings.color, Math.round(pr.width), kara, font, outline, kc, settings.karaOl]);
     if (key !== lastRender) {
       lastRender = key;
       el.textContent = '';
@@ -793,7 +796,8 @@
       el.style.fontSize = size + 'px';
       el.style.setProperty('--ykpron-color', settings.color || '#ffe066');
       el.style.setProperty('--ykp-kf', kc);
-      el.style.setProperty('--ykp-ol', Math.max(1, Math.round(size * 0.06)) + 'px');
+      const olMul = settings.karaOl == null ? 1 : Number(settings.karaOl) || 0;
+      el.style.setProperty('--ykp-ol', (Math.round(size * 0.06 * olMul * 10) / 10) + 'px');
       el.style.fontFamily = font || '';
       el.classList.toggle('ykpron-styled', !!outline);
       el.classList.toggle('ykpron-kara', kara);
@@ -1858,36 +1862,45 @@
     const keyBody = subPage('key', '키 · 속도 · 구간 반복');
     pages.key.classList.add('ykpron-kpage');
     const vid0 = () => p.querySelector('video');
+    // 설정 한 줄: [이름 ······ 값 ↺] + 아래 얇은 슬라이더 (화살표 키로 한 칸씩)
     const keyCard = (o) => {
-      const card = el('div', 'ykpron-kcard');
-      const head = el('div', 'ykpron-khead');
-      const val = el('span', 'ykpron-kval');
-      const rs = el('button', 'ykpron-kreset', '↺');
+      const card = el('div', 'ykpron-srow');
+      const head = el('div', 'ykpron-srow-head');
+      const val = el('span', 'ykpron-srow-val');
+      const rs = el('button', 'ykpron-srow-reset', '↺');
       rs.type = 'button'; rs.title = '처음 값으로';
       rs.addEventListener('click', () => o.set(o.reset, true));
-      head.append(el('span', 'ykpron-ktitle', o.title), val, rs);
-      const row = el('div', 'ykpron-krow');
-      const minus = el('button', 'ykpron-kbtn', '−'); minus.type = 'button'; minus.title = o.minusTip || '';
-      const plus = el('button', 'ykpron-kbtn', '+'); plus.type = 'button'; plus.title = o.plusTip || '';
+      head.append(el('span', 'ykpron-srow-label', o.title), val, rs);
       const sl = document.createElement('input');
-      sl.type = 'range'; sl.className = 'ykpron-kslider'; sl.min = o.min; sl.max = o.max; sl.step = o.step;
+      sl.type = 'range'; sl.className = 'ykpron-sslider'; sl.min = o.min; sl.max = o.max; sl.step = o.step;
+      sl.setAttribute('aria-label', o.title);
       sl.addEventListener('input', () => o.set(+sl.value, false));
       sl.addEventListener('change', () => o.set(+sl.value, true));
-      const bs = o.btnStep || o.step;
-      minus.addEventListener('click', () => o.set(Math.round((o.get() - bs) / bs) * bs, true));
-      plus.addEventListener('click', () => o.set(Math.round((o.get() + bs) / bs) * bs, true));
-      row.append(minus, sl, plus);
       card.append(head);
       if (o.extra) { const sub = el('div', 'ykpron-ksub'); sub.appendChild(o.extra); card.appendChild(sub); }
-      card.appendChild(row);
+      card.appendChild(sl);
       card._sync = () => {
         const v = o.get();
         val.textContent = o.fmt(v);
         if (document.activeElement !== sl) sl.value = v;
         sl.style.setProperty('--ykp-fill', Math.max(0, Math.min(100, (v - o.min) / (o.max - o.min) * 100)) + '%');
-        rs.disabled = v === o.reset;
+        rs.classList.toggle('hidden', Math.abs(v - o.reset) < 1e-9);
       };
       return card;
+    };
+    // 접고 펼 수 있는 구역 (머리줄을 누르면 접힘 · 상태는 기억)
+    const section = (id, title, ...children) => {
+      const sec = el('div', 'ykpron-sec');
+      const head = el('button', 'ykpron-sec-head'); head.type = 'button';
+      head.append(el('span', 'ykpron-sec-title', title), el('span', 'ykpron-sec-arrow', '▲'));
+      const body = el('div', 'ykpron-sec-body');
+      body.append(...children);
+      const apply = () => { const open = (settings.secOpen || {})[id] !== false; sec.classList.toggle('closed', !open); head.setAttribute('aria-expanded', String(open)); };
+      head.addEventListener('click', () => { const st = { ...(settings.secOpen || {}) }; st[id] = (st[id] === false); saveSetting('secOpen', st); apply(); });
+      apply();
+      sec.append(head, body);
+      sec._head = head;
+      return sec;
     };
 
     // 살펴보기 배너
@@ -1943,7 +1956,7 @@
     const addBtn = iconBtn('+', '지금 위치에 마커 추가', () => addMark(p));
     const loopBtn = iconBtn('⇄', '구간 반복 켜기/끄기', () => toggleLoop(p), 'ykpron-kloopbtn');
     const moreBtn = iconBtn('⋮', '더 보기', () => { loopMenu.style.display = loopMenu.style.display === 'block' ? 'none' : 'block'; });
-    loopHead.append(el('span', 'ykpron-ktitle', '구간 반복'), segBtn, addBtn, loopBtn, moreBtn);
+    loopHead.append(el('span', 'ykpron-ktitle', '마커 · 반복'), segBtn, addBtn, loopBtn, moreBtn);
     const loopMenu = el('div', 'ykpron-kmenu');
     const menuItem = (txt, fn) => { const m = el('div', 'ykpron-kmenu-item', txt); m.tabIndex = 0; m.addEventListener('click', (e) => { e.stopPropagation(); loopMenu.style.display = 'none'; fn(); }); return m; };
     loopMenu.append(
@@ -2015,7 +2028,10 @@
     const timeEl = el('div', 'ykpron-ktime');
     trans.append(bar, tb, timeEl);
 
-    keyBody.append(tour, semiCard, hzCard, speedCard, loopCard, keepRow,
+    const secKey = section('k-key', '키', semiCard, hzCard, keepRow);
+    const secSpeed = section('k-speed', '속도 · 템포', speedCard);
+    const secLoop = section('k-loop', '구간 반복', loopCard);
+    keyBody.append(tour, secKey, secSpeed, secLoop,
       el('div', 'ykpron-mhint', '키와 속도는 서로 영향을 주지 않아요. 키를 바꾸면 소리가 약 0.05초 늦게 나와요. 노래방 점수도 바뀐 키에 맞춰 매겨요.'));
     pages.key.appendChild(trans);
     document.addEventListener('mousedown', (e) => { if (!loopMenu.contains(e.target) && e.target !== moreBtn) loopMenu.style.display = 'none'; }, true);
@@ -2041,6 +2057,8 @@
       for (const [t] of TOUR) t.classList.remove('ykpron-ktour-on');
       if (tourAt < 0 || tourAt >= TOUR.length) { bubble.remove(); tourAt = -1; return; }
       const [t, txt] = TOUR[tourAt];
+      const sec = t.closest('.ykpron-sec');
+      if (sec && sec.classList.contains('closed')) sec._head.click();
       t.classList.add('ykpron-ktour-on');
       bText.textContent = txt;
       bCount.textContent = `${tourAt + 1} / ${TOUR.length}`;
@@ -2130,7 +2148,7 @@
       pvOv.style.fontFamily = fontStack(settings.lyricFont) || '';
       pvOv.style.setProperty('--ykp-kf', kara ? kc : (settings.color || '#ffe066'));
       pvOv.style.setProperty('--ykpron-color', settings.color || '#ffe066');
-      pvOv.style.setProperty('--ykp-ol', '2px');
+      pvOv.style.setProperty('--ykp-ol', (2 * (settings.karaOl == null ? 1 : Number(settings.karaOl) || 0)) + 'px');
       if (!pvAnim.raf && current === 'lstyle') { pvT0 = performance.now(); pvAnim.raf = requestAnimationFrame(pvAnim); }
     };
     // 박자 색칠 켜기 (스텔 구독자 전용)
@@ -2144,7 +2162,11 @@
     };
     const karaRow = item('brush', '박자 따라 색칠 (테스트)', { toggle: async () => { if (await karaOnGated(!settings.karaOn)) showToast(p, settings.karaOn ? '🎤 박자 따라 색칠 (테스트 기능) 켜짐' : '박자 색칠 꺼짐', 2000); root._refresh(); }, isOn: () => !!settings.karaOn && !isLocked(), locked: isLocked });
     const outlineRow = item('subs', '배경 상자 없이 테두리 글씨', { toggle: () => { saveSetting('lyricOutline', !settings.lyricOutline); root._refresh(); }, isOn: () => !!(settings.lyricOutline || settings.karaOn) });
-    lsBody.append(pv, karaRow, outlineRow, el('div', 'ykpron-lsec', '칠하는 색 · 멤버 색 (색칠은 구독자 전용)'));
+    // 슬라이더 값: 끄는 동안은 바로 보이게, 놓으면 저장
+    const liveSet = (key) => (v, save) => { if (save) saveSetting(key, v); else { settings[key] = v; lastRender = ''; schedule(); } root._refresh(); };
+    const shiftRow = keyCard({ title: '색칠 타이밍', min: -0.5, max: 0.5, step: 0.05, reset: 0, get: () => Math.round((Number(settings.karaShift) || 0) * 100) / 100, set: liveSet('karaShift'), fmt: (v) => (Math.abs(v) < 0.001 ? '그대로' : `${v > 0 ? '+' : '−'}${Math.abs(v).toFixed(2)}초 ${v > 0 ? '늦게' : '빠르게'}`) });
+    const scaleRow = keyCard({ title: '글자 크기', min: 0.5, max: 1.6, step: 0.05, reset: 0.85, get: () => Math.round((Number(settings.scale) || 0.85) * 100) / 100, set: liveSet('scale'), fmt: (v) => `${Math.round(v / 0.85 * 100)}%` });
+    const olRow = keyCard({ title: '테두리 두께', min: 0, max: 2.5, step: 0.1, reset: 1, get: () => Math.round((settings.karaOl == null ? 1 : Number(settings.karaOl)) * 10) / 10, set: liveSet('karaOl'), fmt: (v) => `${Math.round(v * 100)}%` });
     const sw = el('div', 'ykpron-lswatches');
     const swBtns = [];
     for (const [id, name, hex, guess] of STEL_COLORS) {
@@ -2164,7 +2186,6 @@
       pick.addEventListener('change', async () => { saveSetting('karaCustom', pick.value); saveSetting('karaMember', 'custom'); if (!settings.karaOn) await karaOnGated(true); root._refresh(); });
       b._id = 'custom'; b._dot = dot; swBtns.push(b); sw.appendChild(b);
     }
-    lsBody.append(sw, el('div', 'ykpron-lsec', '글꼴'));
     const fl = el('div', 'ykpron-lfonts');
     const fontRows = [];
     for (const [id, label, fams] of LYRIC_FONTS) {
@@ -2176,9 +2197,13 @@
       r.addEventListener('click', () => { saveSetting('lyricFont', id); root._refresh(); });
       r._id = id; fontRows.push(r); fl.appendChild(r);
     }
-    lsBody.append(fl, el('div', 'ykpron-mhint', '⚗️ 박자 따라 색칠은 테스트 기능이에요. 보컬 소리를 분석해 음절이 시작되는 순간에 맞춰 한 글자씩 칠하고, 쉬는 곳에서는 멈춰요. MR 방식에서 AI 모델을 받아 두면 AI가 반주를 지운 보컬로 박자를 찾아 훨씬 정확해요(그만큼 컴퓨터를 조금 더 써요). 분석이 안 되는 구간은 가사 시각과 글자 수로 어림해요. 멤버 색은 공개 프로필의 대표 색이고, 4기생은 아직 공개된 색 코드가 없어 이름·디자인을 보고 고른 색이에요. 글꼴: 주아·도현·검은고딕·개구, Fredoka (모두 OFL).'));
+    lsBody.append(pv,
+      section('l-kara', '박자 따라 색칠 (테스트)', karaRow, shiftRow, el('div', 'ykpron-lsec', '칠하는 색 · 멤버 색 (색칠은 구독자 전용)'), sw),
+      section('l-text', '글자', outlineRow, scaleRow, olRow),
+      section('l-font', '글꼴', fl));
+    lsBody.append(el('div', 'ykpron-mhint', '⚗️ 박자 따라 색칠은 테스트 기능이에요. 보컬 소리를 분석해 음절이 시작되는 순간에 맞춰 한 글자씩 칠하고, 쉬는 곳에서는 멈춰요. MR 방식에서 AI 모델을 받아 두면 AI가 반주를 지운 보컬로 박자를 찾아 훨씬 정확해요(그만큼 컴퓨터를 조금 더 써요). 분석이 안 되는 구간은 가사 시각과 글자 수로 어림해요. 멤버 색은 공개 프로필의 대표 색이고, 4기생은 아직 공개된 색 코드가 없어 이름·디자인을 보고 고른 색이에요. 글꼴: 주아·도현·검은고딕·개구, Fredoka (모두 OFL).'));
     const lsRefresh = () => {
-      karaRow._sync(); outlineRow._sync();
+      karaRow._sync(); outlineRow._sync(); shiftRow._sync(); scaleRow._sync(); olRow._sync();
       outlineRow.classList.toggle('ykpron-mi-dim', !!settings.karaOn);
       for (const b of swBtns) b.classList.toggle('selected', settings.karaMember === b._id);
       const cb = swBtns[swBtns.length - 1]; cb._dot.style.background = settings.karaCustom || '#ff9ff3';
