@@ -293,27 +293,10 @@
 .ykpron-lsw.selected { background: rgba(185,162,242,.22); color: #fff; }
 .ykpron-lsw.selected i { box-shadow: 0 0 0 2px #fff, 0 0 0 4px rgba(185,162,242,.8); }
 .ykpron-lsw input[type=color] { position: absolute; width: 0; height: 0; opacity: 0; pointer-events: none; }
-/* 설정 구역 (접기/펴기) + 한 줄 슬라이더 — 앰비언트 설정창 같은 모양 */
-.ykpron-sec { margin: 6px 0 2px; }
-.ykpron-sec-head { display: flex; align-items: center; width: 100%; padding: 7px 16px; border: 0; border-top: 1px solid rgba(255,255,255,.08); border-bottom: 1px solid rgba(0,0,0,.35); background: rgba(255,255,255,.1); color: #fff; font: 700 13px/1.3 Roboto, "Noto Sans KR", sans-serif; text-align: left; cursor: pointer; }
-.ykpron-sec-head:hover { background: rgba(255,255,255,.14); }
-.ykpron-sec-title { flex: 1 1 auto; }
-.ykpron-sec-arrow { font-size: 9px; color: #bbb; transition: transform .15s; }
-.ykpron-sec.closed .ykpron-sec-arrow { transform: rotate(180deg); }
-.ykpron-sec.closed .ykpron-sec-body { display: none; }
-.ykpron-sec-body { padding: 4px 0 6px; }
-.ykpron-sec-body > .ykpron-kcard { margin-left: 12px; margin-right: 12px; }
-.ykpron-srow { padding: 8px 16px 6px; }
-.ykpron-srow-head { display: flex; align-items: baseline; gap: 6px; margin-bottom: 6px; }
-.ykpron-srow-label { flex: 1 1 auto; font-size: 14px; color: #fff; white-space: nowrap; }
-.ykpron-srow-val { font-size: 13px; color: #ccc; white-space: nowrap; }
-.ykpron-srow-reset { flex: 0 0 auto; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: #aaa; font-size: 13px; line-height: 20px; cursor: pointer; }
-.ykpron-srow-reset:hover { background: rgba(255,255,255,.12); color: #fff; }
-.ykpron-srow-reset.hidden { visibility: hidden; }
-.ykpron-sslider { display: block; width: 100%; height: 14px; margin: 0; background: transparent; cursor: pointer; -webkit-appearance: none; appearance: none; }
-.ykpron-sslider:focus { outline: none; }
-.ykpron-sslider::-webkit-slider-runnable-track { height: 3px; border-radius: 2px; background: linear-gradient(90deg, rgba(255,255,255,.85) 0, rgba(255,255,255,.85) var(--ykp-fill, 50%), rgba(255,255,255,.28) var(--ykp-fill, 50%), rgba(255,255,255,.28) 100%); }
-.ykpron-sslider::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; margin-top: -5.5px; border-radius: 50%; background: #d9d9d9; box-shadow: 0 0 0 1px rgba(0,0,0,.25); }
-.ykpron-sslider:hover::-webkit-slider-thumb, .ykpron-sslider:focus-visible::-webkit-slider-thumb { background: #fff; box-shadow: 0 0 0 4px rgba(255,255,255,.15); }
-.ykpron-srow .ykpron-ksub { justify-content: flex-start; margin: -2px 0 6px; }
-.ykpron-sec-body .ykpron-lsec { margin-top: 6px; }
+/* 메뉴 안에서 바로 펼쳐지는 항목 (키 · 속도 · 구간 반복 / 가사 글꼴 · 색칠) */
+.ykpron-mi-expandable .ykpron-mi-chev { transition: transform .15s; }
+.ykpron-mi-expandable.open { background: rgba(255, 255, 255, .08); }
+.ykpron-mi-expandable.open .ykpron-mi-chev { transform: rotate(90deg); }
+.ykpron-mi-drop { margin: 0 6px 6px; border-radius: 10px; background: rgba(0, 0, 0, .28); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .06); }
+.ykpron-mi-drop > .ykpron-mpage > .ykpron-mhead { display: none; }
+.ykpron-mi-drop .ykpron-ktrans { bottom: -8px; border-radius: 0 0 10px 10px; }
